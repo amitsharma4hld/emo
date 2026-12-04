@@ -1,0 +1,34 @@
+# Android / Gradle
+.gradle/
+.kotlin/
+build/
+*/build/
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+
+# IDE
+.idea/
+*.iml
+
+# OS
+.DS_Store
+
+# Secrets — NEVER commit
+local.properties
+google-services.json
+*.jks
+*.keystore
+.env
+.env.*
+
+# Node (server)
+node_modules/
+
+# Local-only folders
+_to_delete/
+Claude outputs/
+.claude/settings.local.json*
+.claude/*.bak*
