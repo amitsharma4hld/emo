@@ -37,6 +37,9 @@ class CommunicationAudioRoute @Inject constructor(
         UNCHANGED("default", echoSafe = false)
     }
 
+    /** True while a Live session holds communication mode: that mode is ours, not a call. */
+    val isHeldByUs: Boolean get() = previousMode != null
+
     @Synchronized
     fun enter(): Route {
         if (previousMode == null) previousMode = audioManager.mode

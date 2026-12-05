@@ -160,4 +160,12 @@ class GeminiLiveProtocolTest {
         assertEquals(listOf("gemini-live-2.5-flash-native-audio", "gemini-3.8-live"), chain.map { it.model })
         assertEquals(GeminiClient.VERTEX_LIVE_ATTEMPTS, GeminiClient.liveAttempts(GeminiClient.VERTEX_LIVE_ATTEMPTS, ""))
     }
+
+    @Test
+    fun `tool code the model spoke is cut from the transcript`() {
+        val leaked = "गाड़ी चल रही है, पर गाने बजा देता हूँ।\n\n<tools>\n<tool_code>\nprint(playMusic(query='Kishore Kumar'))\n</tool_code>\n</tools>"
+        assertEquals("गाड़ी चल रही है, पर गाने बजा देता हूँ।", GeminiLiveConversationEngine.spokenOnly(leaked))
+        assertEquals("Chalo, ghar chalte hain!", GeminiLiveConversationEngine.spokenOnly("Chalo, ghar chalte hain! "))
+        assertEquals("", GeminiLiveConversationEngine.spokenOnly("print(navigateTo(destination='home'))"))
+    }
 }

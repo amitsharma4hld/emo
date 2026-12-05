@@ -75,6 +75,46 @@ class LiveTurnTrackerTest {
     }
 
     @Test
+    fun `a long talk-over transcribed seconds later is still real`() {
+        // On-device 2026-12-05: the transcript of a long talk-over arrived ~5 s after the cut.
+        val tracker = LiveTurnTracker()
+        tracker.onModelAudio(0)
+        tracker.onInterrupted(silencedAt = 1_000)
+        assertTrue(tracker.drain(5_000).isEmpty())
+        tracker.onInputTranscript("Achha, yahan pe samosa sabse badhiya kahan milega?", 6_000)
+        assertFalse(tracker.drain(6_001).single().falseInterruption)
+    }
+
+    @Test
+    fun `EMO speaking again with nothing transcribed makes a cut false`() {
+        val tracker = LiveTurnTracker()
+        tracker.onModelAudio(0)
+        tracker.onInterrupted(silencedAt = 1_000)
+        tracker.onModelAudio(2_000)
+        assertTrue(tracker.drain(2_001).single().falseInterruption)
+    }
+
+    @Test
+    fun `with echo cancelling, speech over EMO's tail sets speech end`() {
+        // On-device 2026-12-05: a question asked while EMO's last word was still playing got a
+        // 6.1 s "latency" because those frames were ignored.
+        val tracker = LiveTurnTracker()
+        tracker.mic(0, 1_000, quiet)
+        tracker.mic(1_000, 3_000, loud, audible = true)
+        tracker.mic(3_000, 3_400, quiet)
+        tracker.onTurnComplete(3_000)
+        assertEquals(3_500L - 2_960L, tracker.onModelAudio(3_500))
+    }
+
+    @Test
+    fun `without echo cancelling, speech over EMO doesn't set speech end`() {
+        val tracker = LiveTurnTracker(trustSpeechDuringPlayback = false)
+        tracker.mic(0, 1_000, quiet)
+        tracker.mic(1_000, 3_000, loud, audible = true)
+        assertNull(tracker.onModelAudio(3_500))
+    }
+
+    @Test
     fun `tool outcomes are counted per turn`() {
         val tracker = LiveTurnTracker()
         tracker.onTool(ToolOutcome.OK, 0)

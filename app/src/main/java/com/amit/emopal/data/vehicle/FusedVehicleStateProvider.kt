@@ -69,7 +69,9 @@ class FusedVehicleStateProvider @Inject constructor(
         rawObserve().shareIn(scope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), replay = 1)
     }
 
-    override fun observe(): Flow<DrivingState> = shared
+    /** GPS, unless a debug build has [DebugDriveOverride] set. */
+    override fun observe(): Flow<DrivingState> =
+        kotlinx.coroutines.flow.combine(shared, DebugDriveOverride.state) { real, forced -> forced ?: real }
 
     @SuppressLint("MissingPermission")
     private fun rawObserve(): Flow<DrivingState> = callbackFlow {

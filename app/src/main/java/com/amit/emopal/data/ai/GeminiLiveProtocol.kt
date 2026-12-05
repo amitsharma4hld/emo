@@ -113,7 +113,10 @@ data class LiveUsage(
     val promptAudioTokens: Int = 0,
     val promptTextTokens: Int = 0,
     val responseAudioTokens: Int = 0,
-    val responseTextTokens: Int = 0
+    val responseTextTokens: Int = 0,
+    /** Billed as output text: gemini-3.8-live thinks 50–450 tokens a turn and this can't be
+     *  turned down on this project (see LiveSetup). */
+    val thoughtsTokens: Int = 0
 ) {
     operator fun plus(other: LiveUsage) = LiveUsage(
         promptTokens + other.promptTokens,
@@ -122,7 +125,8 @@ data class LiveUsage(
         promptAudioTokens + other.promptAudioTokens,
         promptTextTokens + other.promptTextTokens,
         responseAudioTokens + other.responseAudioTokens,
-        responseTextTokens + other.responseTextTokens
+        responseTextTokens + other.responseTextTokens,
+        thoughtsTokens + other.thoughtsTokens
     )
 
     companion object {
@@ -146,7 +150,8 @@ data class LiveUsage(
                 // Without a breakdown, treat the prompt as text: it's mostly history and instructions.
                 promptTextTokens = prompt["TEXT"] ?: if (prompt.isEmpty()) promptTokens else 0,
                 responseAudioTokens = response["AUDIO"] ?: if (response.isEmpty()) responseTokens else 0,
-                responseTextTokens = response["TEXT"] ?: 0
+                responseTextTokens = response["TEXT"] ?: 0,
+                thoughtsTokens = int("thoughtsTokenCount")
             )
         }
     }

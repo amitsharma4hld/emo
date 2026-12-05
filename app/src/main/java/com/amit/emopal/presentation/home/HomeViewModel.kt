@@ -323,6 +323,7 @@ class HomeViewModel @Inject constructor(
     /** A tapped [com.amit.emopal.service.ProactiveNudgeWorker] notification reopened the app —
      *  pick up the conversation with the same opener hint the notification was built with. */
     fun openFromNotification(opener: String) {
+        Log.d(TAG, "openFromNotification: $opener (session open=${session != null}, opening=$openingSession)")
         // Debug builds only: `adb shell am start ... --es opener "heard:call Rahul"` feeds a line in
         // as if the recognizer heard it, so tool flows can be exercised on-device without speaking.
         val heard = opener.removePrefix(DEBUG_HEARD_PREFIX).takeIf { BuildConfig.DEBUG && it != opener }

@@ -66,12 +66,19 @@ data class LiveTurn(
  * `now` into every call, so tests can drive it with exact timestamps.
  *
  * A turn opens on the first sign of a new exchange (driver speech, a transcript, model audio)
- * and closes on the server's `turnComplete` or `interrupted`. An interrupted turn is held for
- * [falseWindowMs] before it's reported, to see whether any speech gets transcribed around it.
+ * and closes on the server's `turnComplete` or `interrupted`. An interrupted turn is held until
+ * it's clear whether the driver actually said something: a transcript before EMO's next audio
+ * makes it real (transcripts only arrive once the driver finishes, often seconds after the cut);
+ * EMO speaking again with nothing transcribed, or [falseWindowMs] passing, makes it false.
+ *
+ * [trustSpeechDuringPlayback]: with an echo canceller (or the car's hands-free link) engaged,
+ * voice on the mic while EMO plays is the driver, so it counts toward "when did they stop
+ * talking". Without one it may be EMO's own echo, so it only counts as a barge-in onset.
  */
 class LiveTurnTracker(
     private val vad: EnergyVad = EnergyVad(),
-    private val falseWindowMs: Long = 2_500
+    private val falseWindowMs: Long = 15_000,
+    private val trustSpeechDuringPlayback: Boolean = true
 ) {
     private var index = 0
     private var open: Building? = null
@@ -101,9 +108,8 @@ class LiveTurnTracker(
     fun onMicFrame(rms: Float, now: Long, modelAudible: Boolean) {
         val r = vad.process(rms)
         if (!r.voiced) return
-        if (modelAudible) {
-            if (r.onset) open?.let { if (it.bargeOnsetAt == null) it.bargeOnsetAt = now }
-        } else {
+        if (modelAudible && r.onset) open?.let { if (it.bargeOnsetAt == null) it.bargeOnsetAt = now }
+        if (!modelAudible || trustSpeechDuringPlayback) {
             lastVoicedAt = now
             spokeSinceModelTurn = true
         }
@@ -113,10 +119,8 @@ class LiveTurnTracker(
         current(now).user.append(text)
         lastInputTranscriptAt = now
         spokeSinceModelTurn = true
-        // Speech transcribed close to an interruption means it was real.
-        heldInterrupted.removeAll { (turn, at) ->
-            (now - at <= falseWindowMs).also { real -> if (real) done += turn.copy(falseInterruption = false) }
-        }
+        // Speech transcribed after an interruption, before EMO talks again, means it was real.
+        while (heldInterrupted.isNotEmpty()) done += heldInterrupted.removeFirst().first.copy(falseInterruption = false)
     }
 
     fun onOutputTranscript(text: String, now: Long) {
@@ -125,6 +129,8 @@ class LiveTurnTracker(
 
     /** A model audio chunk is about to play. Returns the turn's latency on its first chunk. */
     fun onModelAudio(now: Long): Long? {
+        // EMO talking again with nothing transcribed since the cut: nobody was really speaking.
+        while (heldInterrupted.isNotEmpty()) done += heldInterrupted.removeFirst().first.copy(falseInterruption = true)
         val turn = current(now)
         if (turn.firstAudioAt != null) return null
         turn.firstAudioAt = now

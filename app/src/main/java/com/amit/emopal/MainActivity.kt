@@ -35,6 +35,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         pendingOpener.value = intent.getStringExtra(EXTRA_OPENER)
+        com.amit.emopal.data.vehicle.DebugDriveOverride.set(intent.getStringExtra(EXTRA_DRIVE))
         setContent {
             EmoPalTheme {
                 // There's no more "tap to enter Drive Mode" gate to hang a permission request off
@@ -90,10 +91,14 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        com.amit.emopal.data.vehicle.DebugDriveOverride.set(intent.getStringExtra(EXTRA_DRIVE))
+        android.util.Log.d("MainActivity", "onNewIntent opener=${intent.getStringExtra(EXTRA_OPENER)} drive=${intent.getStringExtra(EXTRA_DRIVE)}")
         pendingOpener.value = intent.getStringExtra(EXTRA_OPENER)
     }
 
     companion object {
         const val EXTRA_OPENER = "opener"
+        /** Debug builds: "moving" / "parked" / "real" — see DebugDriveOverride. */
+        const val EXTRA_DRIVE = "drive"
     }
 }

@@ -291,9 +291,11 @@ class GeminiLiveConversationEngine @Inject constructor(
                 }
             }
             content.outputTranscript?.takeIf { it.isNotEmpty() && !dropUntilTurnEnd }?.let { text ->
-                record?.onOutputTranscript(text)
-                val full = synchronized(said) { said.append(text).toString().trim() }
-                _events.tryEmit(CompanionEvent.Said(full))
+                val full = synchronized(said) { said.append(text).toString() }
+                if (CODE_LEAK.containsMatchIn(full)) Log.w(TAG, "model spoke tool code instead of calling it: ${full.trim()}")
+                val clean = spokenOnly(full)
+                record?.onOutputTranscript(text.takeUnless { CODE_LEAK.containsMatchIn(full) }.orEmpty())
+                if (clean.isNotEmpty()) _events.tryEmit(CompanionEvent.Said(clean))
             }
             if (content.turnComplete) onTurnComplete()
         }
@@ -343,7 +345,7 @@ class GeminiLiveConversationEngine @Inject constructor(
                 if (mediaStarted) {
                     // Same reason as the text engine: an open mic over a song EMO just started
                     // would hear the lyrics. Back to the wake word.
-                    Log.d(TAG, "media started — back to wake word")
+                    Log.d(TAG, "media started or muted — back to wake word")
                     _events.tryEmit(CompanionEvent.Dismissed)
                 } else {
                     scheduleFollowUpEnd()
@@ -417,6 +419,10 @@ class GeminiLiveConversationEngine @Inject constructor(
             if (command is PetCommand.PlayMusic || command is PetCommand.PlayVideo || command is PetCommand.PlayMyUsual) {
                 startedMedia = true
             }
+            // "Be quiet for a while": with Live's always-open mic EMO kept answering whoever was
+            // talking in the cabin (on-device 2026-12-05, a child's homework). Say the reply,
+            // then hand back to the wake word, same as after starting music.
+            if (command is PetCommand.Mute) startedMedia = true
             val result = CompletableDeferred<String>()
             _events.emit(CompanionEvent.Requested(command) { reply -> result.complete(reply) })
             val reply = withTimeoutOrNull(CALL_TIMEOUT_MS) { result.await() } ?: run {
@@ -579,7 +585,7 @@ class GeminiLiveConversationEngine @Inject constructor(
         }
     }
 
-    private companion object {
+    internal companion object {
         const val TAG = "GeminiLiveEngine"
         const val FOLLOW_UP_MS = 10_000L
         const val CALL_TIMEOUT_MS = 15_000L
@@ -593,6 +599,18 @@ class GeminiLiveConversationEngine @Inject constructor(
         /** After every tool has answered, how long to wait for EMO to speak before closing the turn. */
         const val TOOL_REPLY_WAIT_MS = 8_000L
 
+        /**
+         * Native-audio models sometimes "write" a tool call as text instead of making it
+         * (on-device 2026-12-05: `<tools><tool_code>print(playMusic(query='Kishore Kumar'))`).
+         * Never shown on screen.
+         */
+        val CODE_LEAK = Regex("""<\s*/?\s*tool|tool_code|print\(\s*[a-zA-Z]+\(""")
+
+        fun spokenOnly(text: String): String {
+            val cut = CODE_LEAK.find(text)?.range?.first ?: return text.trim()
+            return text.substring(0, cut).trim()
+        }
+
         /** Voice-only rules on top of the shared persona prompt. */
         const val LIVE_VOICE_NOTES = """
 
@@ -602,6 +620,9 @@ VOICE (you are speaking out loud, live, in a moving car):
 - Road, AC and music noise is normal. If you only heard noise or half a word, say nothing rather than guessing.
 - Lines in [square brackets] are notes from the app, never speech. Never read them aloud. If a note says
   not to reply, stay silent; otherwise act on it naturally in your own words.
-- Speak the way the driver speaks: Hindi, English or Hinglish, switching when they switch."""
+- Speak the way the driver speaks: Hindi, English or Hinglish, switching when they switch.
+- To do something (music, navigation, anything), make the actual function call. Never say, spell out
+  or write code, function names, arguments, or tags like <tool_code> — the driver hears every word.
+  If you offer an alternative ("I'll play the songs instead"), call that function in the same turn."""
     }
 }

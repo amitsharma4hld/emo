@@ -88,7 +88,7 @@ class LiveMetricsRecorder @Inject constructor(
         val id: String = UUID.randomUUID().toString()
         private val startedAt = System.currentTimeMillis()
         private val lock = Any()
-        private val tracker = LiveTurnTracker()
+        private val tracker = LiveTurnTracker(trustSpeechDuringPlayback = echoCancelling)
         private val turns = mutableListOf<LiveTurn>()
         private var usage = LiveUsage()
         private var micBytes = 0L
@@ -160,7 +160,7 @@ class LiveMetricsRecorder @Inject constructor(
             usage.promptAudioTokens.toLong(),
             usage.promptTextTokens.toLong(),
             usage.responseAudioTokens.toLong(),
-            usage.responseTextTokens.toLong()
+            usage.responseTextTokens.toLong() + usage.thoughtsTokens
         )
 
         /** Writes the session row and sends telemetry. Safe to call twice. */
@@ -188,7 +188,7 @@ class LiveMetricsRecorder @Inject constructor(
                 put("input_audio_tokens", usage.promptAudioTokens)
                 put("output_audio_tokens", usage.responseAudioTokens)
                 put("input_text_tokens", usage.promptTextTokens)
-                put("output_text_tokens", usage.responseTextTokens)
+                put("output_text_tokens", usage.responseTextTokens + usage.thoughtsTokens)
                 put("tool_calls", hud.toolCalls)
                 put("tool_failures", hud.toolFailures)
                 put("tool_cancellations", synchronized(lock) { turns.sumOf { it.toolCancellations } })
