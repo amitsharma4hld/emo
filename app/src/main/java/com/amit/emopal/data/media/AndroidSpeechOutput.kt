@@ -96,12 +96,20 @@ class AndroidSpeechOutput @Inject constructor(
         if (urgent) pendingUtterances.set(0)
         pendingUtterances.incrementAndGet()
         audioFocus.request()
+        // The en-IN voice spells Devanagari out or skips it; Hindi text needs the Hindi voice.
+        val locale = if (text.any { it in '\u0900'..'\u097F' }) HINDI else ENGLISH_INDIA
+        if (engine.voice?.locale?.language != locale.language) engine.language = locale
         val utteranceId = "emopal-${System.nanoTime()}"
         suspendCancellableCoroutine<Unit> { cont ->
             waiting[utteranceId] = cont
             cont.invokeOnCancellation { waiting.remove(utteranceId) }
             engine.speak(text, mode, null, utteranceId)
         }
+    }
+
+    private companion object {
+        val HINDI: Locale = Locale("hi", "IN")
+        val ENGLISH_INDIA: Locale = Locale("en", "IN")
     }
 
     override fun stop() {

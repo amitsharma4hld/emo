@@ -26,6 +26,8 @@ data class FaceSignal(
     val eyeOpenLeft: Float = eyesOpen,
     val eyeOpenRight: Float = eyesOpen,
     val browFurrow: Float = 0f,
+    /** How far the jaw hangs open, 0–1. Held wide for a second or more, that's a yawn. */
+    val jawOpen: Float = 0f,
     val headYawDegrees: Float,
     val headPitchDegrees: Float,
     val timestamp: Long

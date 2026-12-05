@@ -365,6 +365,7 @@ class MediaPipeCabinPerception @Inject constructor(
                 smile = maxOf(scores["mouthSmileLeft"] ?: 0f, scores["mouthSmileRight"] ?: 0f),
                 tongueOut = tongueScore(scores),
                 browFurrow = maxOf(scores["browDownLeft"] ?: 0f, scores["browDownRight"] ?: 0f),
+                jawOpen = scores["jawOpen"] ?: 0f,
                 headYawDegrees = yawFrom(result, index),
                 headPitchDegrees = pitchFrom(result, index),
                 timestamp = now

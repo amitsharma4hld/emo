@@ -221,7 +221,20 @@ class ExecuteCommandUseCase @Inject constructor(
 
             is PetCommand.WatchMe -> {
                 watchController.watch(command.minutes * 60_000L)
-                CommandResult.Done("Okay, I'm watching. Just say if you want me to stop.")
+                CommandResult.Done(
+                    "Watching for ${command.minutes} minutes: eyes, yawns, head nodding and where " +
+                        "they're looking. Tell them you're keeping an eye on them and to just say " +
+                        "when to stop."
+                )
+            }
+
+            PetCommand.StopWatching -> {
+                if (watchController.isWatching()) {
+                    watchController.stop()
+                    CommandResult.Done("Stopped watching; the camera is off.")
+                } else {
+                    CommandResult.Done("Wasn't watching anyway.")
+                }
             }
 
             is PetCommand.PlayWithMe -> {

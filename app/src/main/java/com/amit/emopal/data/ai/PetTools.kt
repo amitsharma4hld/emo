@@ -124,11 +124,22 @@ object PetTools {
 
     private val watchMe = FunctionDeclaration(
         name = "watchMe",
-        description = "Turn on drowsiness and attention monitoring for a while. Call this when " +
-            "someone says they're feeling sleepy, tired, or asks you to keep an eye on them or " +
-            "watch the road with them. This is off by default to save battery, so only the " +
-            "driver asking turns it on — do not call this on your own.",
-        parameters = mapOf("minutes" to Schema.integer("How long to watch for, in minutes"))
+        description = "Turn on sleepiness and attention watching for a while: the camera checks " +
+            "the driver's eyes, yawns, head nodding and where they're looking, and you warn them " +
+            "as it gets worse. Call this when someone says they're feeling sleepy or tired, or " +
+            "asks you to look after them / keep an eye on them (\"mujhe dekhte rehna\", \"neend " +
+            "aa rahi hai, dhyan rakhna\"). Off by default to save battery, so only the driver " +
+            "asking turns it on — never call it on your own. Use the minutes they say; if they " +
+            "don't say, 15.",
+        parameters = mapOf("minutes" to Schema.integer("How long to watch for, in minutes (5, 10, 15…)"))
+    )
+
+    private val stopWatching = FunctionDeclaration(
+        name = "stopWatching",
+        description = "Stop the sleepiness watching and turn the camera off. Call this when the " +
+            "driver says to stop watching or looking after them (\"bas, ab mat dekho\", \"stop " +
+            "watching me\", \"I'm fine now\").",
+        parameters = emptyMap()
     )
 
     private val playWithMe = FunctionDeclaration(
@@ -406,7 +417,7 @@ object PetTools {
     val tool: Tool = Tool.functionDeclarations(
         listOf(
             playMusic, playVideo, pauseMedia, nextTrack, playMyUsual, dislikeCurrentSong,
-            takePhoto, showPhoto, recordClip, describeCabin, express, muteMe, watchMe, playWithMe,
+            takePhoto, showPhoto, recordClip, describeCabin, express, muteMe, watchMe, stopWatching, playWithMe,
             identifySelf, rememberFact, reportMood, nameThisCar,
             startGame, recordRound, endGame, setDriveMode, rememberPreference, forget,
             navigateTo, findNearby, estimateTrip, showMap, webSearch, closeScreen, savePlace, setReminder,
@@ -433,6 +444,7 @@ object PetTools {
             "express" -> str("expression")?.let { PetCommand.Express(it) }
             "muteMe" -> PetCommand.Mute((int("minutes") ?: 15).coerceIn(1, 480))
             "watchMe" -> PetCommand.WatchMe((int("minutes") ?: 15).coerceIn(1, 60))
+            "stopWatching" -> PetCommand.StopWatching
             "playWithMe" -> PetCommand.PlayWithMe((int("minutes") ?: 10).coerceIn(1, 30))
             "identifySelf" -> str("name")?.let { PetCommand.IdentifySelf(it) }
             "rememberFact" -> {
