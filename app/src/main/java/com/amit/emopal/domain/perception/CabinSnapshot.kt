@@ -78,6 +78,15 @@ data class CabinSnapshot(
     val faces: List<FaceSignal> = emptyList()
 ) {
     val driver: FaceSignal? get() = faces.firstOrNull { it.zone == OccupantZone.DRIVER }
+
+    /**
+     * Whose sleepiness to watch: the driver, or failing that the one front-seat face. The zone
+     * split assumes a dash mount off to the side; a phone held or propped straight ahead puts
+     * the driver mid-frame, where they'd read as the passenger (on-device 2026-12-06: nothing
+     * was ever assessed). Someone who asked to be watched is the one in front of the camera.
+     */
+    val watchedFace: FaceSignal?
+        get() = driver ?: faces.filter { it.zone == OccupantZone.FRONT_PASSENGER }.singleOrNull()
     val occupantCount: Int get() = faces.size
     val anyoneSmiling: Boolean get() = faces.any { it.smile > 0.6f }
 

@@ -26,7 +26,6 @@ import com.amit.emopal.domain.model.Reaction
 import com.amit.emopal.domain.model.roundedDistance
 import com.amit.emopal.domain.model.ScreenCard
 import com.amit.emopal.domain.model.SystemSettingsRequest
-import com.amit.emopal.domain.perception.AttentionAlert
 import com.amit.emopal.domain.service.DrowsinessAssessor
 import com.amit.emopal.domain.service.SleepinessCoach
 import com.amit.emopal.domain.service.SleepinessLevel
@@ -203,7 +202,6 @@ class HomeViewModel @Inject constructor(
         watchCabinSnapshots()
         watchCabinMemberRecognition()
         watchWatchController()
-        watchAttention()
         watchSleepiness()
         watchSilence()
         watchSessionHealth()
@@ -775,35 +773,13 @@ class HomeViewModel @Inject constructor(
         }
     }
 
-    /**
-     * Safety lines go through platform TTS, not through the model. If the network is down or the
-     * session dropped, "eyes on the road" still has to come out of the speaker — a warning that
-     * depends on a WebSocket isn't a warning.
-     *
-     * Gated on [WatchController], not just on whether the camera happens to have frames — a stray
-     * alert during the trip-start occupant scan shouldn't speak up before anyone asked for
-     * watching at all.
-     */
-    private fun watchAttention() {
-        viewModelScope.launch {
-            attentionResults().collect { result ->
-                val alert = result.alert
-                // Eyes shutting is the sleepiness watch's call now (watchSleepiness), with its own
-                // escalation; this keeps the eyes-off-road line, in the driver's language.
-                if (alert is AttentionAlert.Spoken && !alert.urgent && watchController.isWatching()) {
-                    lastAttentionAlertAt = clock.now()
-                    speech.say(ROAD_PLEASE.getValue(driverLanguage.current), urgent = false)
-                }
-            }
-        }
-    }
-
     /** One watching window's state: fresh when "look after me" starts, dropped when it ends. */
     private class SleepWatch {
         val assessor = DrowsinessAssessor()
         val coach = SleepinessCoach()
         var lastLevel = SleepinessLevel.ALERT
         var lastFrameAt = 0L
+        var lastTraceAt = 0L
     }
     private var sleepWatch: SleepWatch? = null
 
@@ -825,7 +801,14 @@ class HomeViewModel @Inject constructor(
                     if (snapshot.timestamp == watch.lastFrameAt) return@collect
                     watch.lastFrameAt = snapshot.timestamp
                     val now = clock.now()
-                    val assessment = watch.assessor.observe(snapshot.driver, now)
+                    val face = snapshot.watchedFace
+                    val assessment = watch.assessor.observe(face, now)
+                    if (now - watch.lastTraceAt >= TRACE_EVERY_MS) {
+                        watch.lastTraceAt = now
+                        Log.d(TAG, "sleepiness trace: " + (face?.let {
+                            "face=${it.zone} eyes=%.2f jaw=%.2f pitch=%.0f yaw=%.0f".format(it.eyesOpen, it.jawOpen, it.headPitchDegrees, it.headYawDegrees)
+                        } ?: "no face (${snapshot.faces.size} seen)") + " level=${assessment.level} ${assessment.signals}")
+                    }
                     if (assessment.cue != null || assessment.level != watch.lastLevel) {
                         Log.i(TAG, "sleepiness ${assessment.level} cue=${assessment.cue} ${assessment.signals}")
                         watch.lastLevel = assessment.level
@@ -838,20 +821,33 @@ class HomeViewModel @Inject constructor(
 
     private suspend fun deliverSleepiness(prompt: SleepinessPrompt) {
         lastAttentionAlertAt = clock.now()
-        Log.i(TAG, "sleepiness warning ${prompt.level} (local=${prompt.speakLocally})")
-        if (prompt.level >= SleepinessLevel.MODERATE) {
+        val open = session
+        Log.i(TAG, "sleepiness warning ${prompt.level}${if (prompt.lookAway) " look-away" else ""} (urgent=${prompt.urgent}, via=${if (open != null) "gemini" else if (prompt.urgent) "phone" else "new session"})")
+        if (prompt.level >= SleepinessLevel.MODERATE && !prompt.lookAway) {
             transient.value = transient.value.copy(reaction = ReactionEvent(clock.now(), Reaction.WAKE_UP))
         }
-        val open = session
-        if (prompt.speakLocally) {
-            // Out loud now, from the phone itself: no network, no model, no waiting.
-            open?.interrupt()
-            speech.say(prompt.line, urgent = true)
-            open?.sendText("[${prompt.modelHint}]")
-            return
+        when {
+            open != null -> {
+                // EMO's own voice, in whatever language they speak. If an urgent one isn't being
+                // said within a few seconds (EMO mid-sentence, network stalled), the phone says it.
+                val sentAt = clock.now()
+                open.sendText("[${prompt.modelHint}]")
+                if (prompt.urgent) viewModelScope.launch {
+                    delay(URGENT_FALLBACK_MS)
+                    if (lastEmoAudioAt < sentAt) {
+                        Log.w(TAG, "urgent warning not spoken by Gemini in ${URGENT_FALLBACK_MS}ms — phone says it")
+                        speech.say(prompt.line, urgent = true)
+                    }
+                }
+            }
+            // No conversation open: an urgent warning can't wait for one to connect.
+            prompt.urgent -> speech.say(prompt.line, urgent = true)
+            else -> startTalking(opener = prompt.modelHint)
         }
-        if (open != null) open.sendText("[${prompt.modelHint}]") else startTalking(opener = prompt.modelHint)
     }
+
+    /** When EMO's voice last came out of a conversation, to tell if a warning got said. */
+    @Volatile private var lastEmoAudioAt = 0L
 
     /**
      * Re-evaluated on every driving change *and* on a plain timer — the gates the
@@ -895,7 +891,9 @@ class HomeViewModel @Inject constructor(
     private fun watchSessionHealth() {
         viewModelScope.launch {
             ticker().collect {
-                if (session != null && clock.now() - lastSpeechAt > SESSION_IDLE_TIMEOUT) {
+                // While watching, the conversation stays open so warnings come in EMO's own voice
+                // at once (on-device 2026-12-06: it closed mid-watch and the phone voice took over).
+                if (session != null && clock.now() - lastSpeechAt > SESSION_IDLE_TIMEOUT && !watchController.isWatching()) {
                     endTalking(message = "Lost connection — say \"Hey EMO\" to reconnect.")
                 }
             }
@@ -987,8 +985,10 @@ class HomeViewModel @Inject constructor(
                 lastSpeechAt = clock.now()
                 transient.value = transient.value.copy(transcript = event.text)
             }
-            is CompanionEvent.Speaking ->
+            is CompanionEvent.Speaking -> {
+                lastEmoAudioAt = clock.now()
                 transient.value = transient.value.copy(conversationStatus = ConversationStatus.SPEAKING)
+            }
             is CompanionEvent.Heard -> {
                 lastSpeechAt = clock.now()
                 driverLanguage.heard(event.text)
@@ -1105,11 +1105,8 @@ class HomeViewModel @Inject constructor(
         const val SELF_LAUNCH_WINDOW_MS = 5_000L
         const val SELF_LAUNCH_GRACE_MS = 10_000L
         const val MUSIC_SETTLE_MS = 2_500L
-        val ROAD_PLEASE = mapOf(
-            com.amit.emopal.domain.model.DriverLanguage.ENGLISH to "Road, please. I'll still be here.",
-            com.amit.emopal.domain.model.DriverLanguage.HINGLISH to "Road pe dhyaan rakhiye, main yahin hoon.",
-            com.amit.emopal.domain.model.DriverLanguage.HINDI to "सड़क पर ध्यान रखिए, मैं यहीं हूँ।"
-        )
+        const val TRACE_EVERY_MS = 5_000L
+        const val URGENT_FALLBACK_MS = 3_000L
         const val ROUTE_RECENT_MS = 60_000L
         /** Fires on the *second* repeat (third play in a row) — one accidental loop of a short
          *  song shouldn't earn a tease. */

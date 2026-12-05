@@ -3,20 +3,20 @@ package com.amit.emopal.domain.service
 import com.amit.emopal.domain.model.DriverLanguage
 
 /**
- * One thing to say about the driver's sleepiness.
+ * One thing to say about the driver's sleepiness or attention.
  *
- * - [line] is EMO's own fixed sentence in the driver's language, for the phone's offline voice.
- * - [modelHint] asks Gemini to say it instead, in whatever language the driver speaks
- *   (regional ones included), and lets it offer `findNearby` for a dhaba or petrol pump.
- * - [speakLocally]: SEVERE is said by the phone right away and never waits on the network;
- *   a warning that depends on a WebSocket isn't a warning.
+ * - [modelHint] asks Gemini to say it, in EMO's own voice and whatever language the driver
+ *   speaks (regional ones included), and lets it offer `findNearby` for a dhaba or petrol pump.
+ * - [line] is EMO's fixed sentence in the driver's language for the phone's offline voice:
+ *   used when there's no conversation open, and for an [urgent] one Gemini didn't start saying
+ *   within a few seconds. A warning that depends on a WebSocket isn't a warning.
  */
 data class SleepinessPrompt(
     val level: SleepinessLevel,
     val urgent: Boolean,
-    val speakLocally: Boolean,
     val line: String,
-    val modelHint: String
+    val modelHint: String,
+    val lookAway: Boolean = false
 )
 
 /**
@@ -35,6 +35,7 @@ class SleepinessCoach {
     private var spokenLevel = SleepinessLevel.ALERT
     private var lastSpokenAt: Long? = null
     private var severeCount = 0
+    private var lastLookAwayAt: Long? = null
 
     /** The highest level reached in this window, for the goodbye when watching ends. */
     var worstLevel = SleepinessLevel.ALERT
@@ -43,6 +44,19 @@ class SleepinessCoach {
     fun next(assessment: SleepinessAssessment, language: DriverLanguage, now: Long): SleepinessPrompt? {
         val level = if (assessment.cue == SleepinessCue.MICROSLEEP) SleepinessLevel.SEVERE else assessment.level
         if (level > worstLevel) worstLevel = level
+        if (assessment.cue == SleepinessCue.LOOK_AWAY) {
+            val sinceLook = lastLookAwayAt?.let { now - it } ?: Long.MAX_VALUE
+            val sinceAny = lastSpokenAt?.let { now - it } ?: Long.MAX_VALUE
+            if (sinceLook < LOOK_AWAY_REPEAT_MS || sinceAny < LOOK_AWAY_AFTER_OTHER_MS) return null
+            lastLookAwayAt = now
+            return SleepinessPrompt(
+                level, urgent = false, lookAway = true,
+                line = LOOK_AWAY.getValue(language),
+                modelHint = "camera: the driver turned their face away from the road for a few " +
+                    "seconds. One short, firm but kind sentence in their language: eyes on the " +
+                    "road. Nothing else."
+            )
+        }
         if (level < spokenLevel) spokenLevel = level
         if (level == SleepinessLevel.ALERT) return null
 
@@ -67,14 +81,14 @@ class SleepinessCoach {
         val seen = describe(s)
         return when (level) {
             SleepinessLevel.MILD -> SleepinessPrompt(
-                level, urgent = false, speakLocally = false,
+                level, urgent = false,
                 line = MILD.getValue(language),
                 modelHint = "camera, sleepiness watch: the driver is getting a little tired ($seen). " +
                     "One light, warm sentence in the language they've been speaking: some fresh " +
                     "air or a sip of water, and you're keeping watch. Don't lecture."
             )
             SleepinessLevel.MODERATE -> SleepinessPrompt(
-                level, urgent = false, speakLocally = false,
+                level, urgent = false,
                 line = MODERATE.getValue(language),
                 modelHint = "camera, sleepiness watch: the driver is getting sleepy ($seen). In the " +
                     "language they've been speaking, two short sentences, caring but clear: stop " +
@@ -82,12 +96,13 @@ class SleepinessCoach {
                     "face; driving sleepy isn't safe. Offer to find the nearest one (findNearby)."
             )
             else -> SleepinessPrompt(
-                level, urgent = true, speakLocally = true,
+                level, urgent = true,
                 line = (if (severeCount > 1) SEVERE_AGAIN else SEVERE).getValue(language),
-                modelHint = "camera, sleepiness watch: SEVERE ($seen). You already warned them out " +
-                    "loud to pull over now — don't repeat it. If they answer, help them stop: " +
-                    "call findNearby for the nearest petrol pump, dhaba or restaurant and tell " +
-                    "them how far it is. Keep it short and calm."
+                modelHint = "URGENT, camera, sleepiness watch: their eyes are closing or their head " +
+                    "is dropping ($seen). Say it right now, firmly, in their language, in two " +
+                    "short sentences: slow down and pull over somewhere safe now; wash their face " +
+                    "and rest. ${if (severeCount > 1) "This is warning number $severeCount; say so. " else ""}" +
+                    "Then offer to find the nearest petrol pump or dhaba (findNearby)."
             )
         }
     }
@@ -114,6 +129,15 @@ class SleepinessCoach {
         const val MODERATE_REPEAT_MS = 3 * 60_000L
         const val SEVERE_REPEAT_MS = 45_000L
         const val MICROSLEEP_REPEAT_MS = 10_000L
+        const val LOOK_AWAY_REPEAT_MS = 20_000L
+        /** Don't stack "eyes on the road" right on top of a sleepiness warning. */
+        const val LOOK_AWAY_AFTER_OTHER_MS = 8_000L
+
+        private val LOOK_AWAY = mapOf(
+            DriverLanguage.ENGLISH to "Eyes on the road, please.",
+            DriverLanguage.HINGLISH to "Saamne dekhiye, road pe dhyaan rakhiye.",
+            DriverLanguage.HINDI to "सामने देखिए, सड़क पर ध्यान रखिए।"
+        )
 
         private val MILD = mapOf(
             DriverLanguage.ENGLISH to "Bit of a yawn there. Let some fresh air in, maybe a sip of water. I'm keeping watch.",

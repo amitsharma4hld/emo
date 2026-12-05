@@ -73,7 +73,7 @@ class SleepinessWatchTest {
     }
 
     @Test
-    fun `head dropping and coming back is a nod, looking down for long is not`() {
+    fun `a quick dip is a nod, a head that stays down counts at once`() {
         val a = DrowsinessAssessor()
         a.feed(0, 10_000, face(pitch = 5f))
         a.feed(10_000, 11_000, face(pitch = -20f))
@@ -81,10 +81,50 @@ class SleepinessWatchTest {
         assertEquals(SleepinessCue.NOD, back.mapNotNull { it.cue }.single())
         assertEquals(SleepinessLevel.MODERATE, back.last().level)
 
+        // On-device 2026-12-06: the head went to -30° and stayed there; nothing was said.
         val b = DrowsinessAssessor()
-        b.feed(0, 10_000, face(pitch = 5f))
-        b.feed(10_000, 16_000, face(pitch = -20f)) // reading something for 6 s
-        assertTrue(b.feed(16_000, 16_500, face(pitch = 5f)).all { it.cue == null })
+        b.feed(0, 10_000, face(pitch = -2f))
+        val down = b.feed(10_000, 16_000, face(pitch = -31f))
+        assertEquals(1, down.count { it.cue == SleepinessCue.NOD })
+        assertTrue(b.feed(16_000, 16_500, face(pitch = -2f)).all { it.cue == null }) // not counted twice
+    }
+
+    @Test
+    fun `a smaller yawn and eyes that never read fully shut still count`() {
+        // On-device 2026-12-06: a real yawn peaked at jaw 0.33; shut eyes read 0.21 open.
+        val a = DrowsinessAssessor()
+        a.feed(0, 10_000, face(eyes = 0.88f))
+        assertEquals(1, a.feed(10_000, 12_000, face(jaw = 0.33f)).count { it.cue == SleepinessCue.YAWN })
+        a.feed(12_000, 15_000, face(eyes = 0.88f))
+        assertEquals(1, a.feed(15_000, 17_000, face(eyes = 0.24f)).count { it.cue == SleepinessCue.MICROSLEEP })
+    }
+
+    @Test
+    fun `turning the face away, or out of view, for a few seconds is a look-away`() {
+        val a = DrowsinessAssessor()
+        a.feed(0, 10_000, face(yaw = -15f))
+        assertTrue(a.feed(10_000, 11_500, face(yaw = 25f)).all { it.cue == null }) // a glance
+        a.feed(11_500, 13_000, face(yaw = -15f))
+        assertEquals(1, a.feed(13_000, 17_000, face(yaw = 30f)).count { it.cue == SleepinessCue.LOOK_AWAY })
+
+        val b = DrowsinessAssessor()
+        b.feed(0, 10_000, face(yaw = -15f))
+        var gone = listOf<SleepinessAssessment>()
+        var t = 10_000L
+        while (t < 14_000) { gone = gone + b.observe(null, t); t += 166 }
+        assertEquals(1, gone.count { it.cue == SleepinessCue.LOOK_AWAY })
+    }
+
+    @Test
+    fun `coach says eyes-on-road, but not right on top of another warning`() {
+        val c = SleepinessCoach()
+        val away = SleepinessAssessment(SleepinessLevel.ALERT, SleepinessSignals(lookAways = 1), SleepinessCue.LOOK_AWAY)
+        val first = c.next(away, DriverLanguage.HINGLISH, 0)!!
+        assertTrue(first.lookAway && first.line.contains("road"))
+        assertNull(c.next(away, DriverLanguage.HINGLISH, 10_000))
+        assertNotNull(c.next(away, DriverLanguage.HINGLISH, 25_000))
+        c.next(at(SleepinessLevel.MODERATE), DriverLanguage.HINGLISH, 60_000)
+        assertNull(c.next(away, DriverLanguage.HINGLISH, 63_000))
     }
 
     @Test
@@ -118,7 +158,7 @@ class SleepinessWatchTest {
         val lang = DriverLanguage.HINGLISH
         assertNull(c.next(at(SleepinessLevel.ALERT), lang, 0))
         val mild = c.next(at(SleepinessLevel.MILD), lang, 1_000)!!
-        assertEquals(false, mild.speakLocally)
+        assertEquals(false, mild.urgent)
         assertNull(c.next(at(SleepinessLevel.MILD), lang, 10 * 60_000))
         val moderate = c.next(at(SleepinessLevel.MODERATE), lang, 10 * 60_000 + 1)!!
         assertTrue(moderate.line.contains("muh dho"))
@@ -131,7 +171,7 @@ class SleepinessWatchTest {
         val c = SleepinessCoach()
         c.next(at(SleepinessLevel.MILD), DriverLanguage.HINDI, 0)
         val severe = c.next(at(SleepinessLevel.MILD, SleepinessCue.MICROSLEEP), DriverLanguage.HINDI, 2_000)!!
-        assertTrue(severe.urgent && severe.speakLocally)
+        assertTrue(severe.urgent)
         assertTrue(severe.line.contains("गाड़ी रोक"))
         assertEquals(SleepinessLevel.SEVERE, c.worstLevel)
         assertNull(c.next(at(SleepinessLevel.SEVERE, SleepinessCue.MICROSLEEP), DriverLanguage.HINDI, 5_000))

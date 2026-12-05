@@ -5,7 +5,7 @@ import com.amit.emopal.domain.perception.FaceSignal
 enum class SleepinessLevel { ALERT, MILD, MODERATE, SEVERE }
 
 /** Something the camera just saw happen, worth reacting to on its own. */
-enum class SleepinessCue { YAWN, NOD, MICROSLEEP }
+enum class SleepinessCue { YAWN, NOD, MICROSLEEP, LOOK_AWAY }
 
 /** What the last few minutes of the driver's face add up to. */
 data class SleepinessSignals(
@@ -30,21 +30,23 @@ data class SleepinessAssessment(
  *
  * - **Heavy eyes (PERCLOS):** the share of the last minute the eyes were mostly closed. The
  *   most reliable single sign; alert drivers sit well under 8%.
- * - **Microsleeps:** eyes fully shut for over 1.2 s. One is enough to say "pull over".
- * - **Yawns:** jaw wide open for 1.5 s or more (talking never holds it that long).
- * - **Nods:** head dropping (or falling back) 18° or more from where it normally sits, then
- *   coming back up within 4 s: the head going before the driver notices.
- * - **Looking away:** head turned off the road for 4 s or more; counted for the warning text,
- *   distraction itself is [AttentionMonitor]'s job.
+ * - **Microsleeps:** eyes shut for over 1.2 s. One is enough to say "pull over".
+ * - **Yawns:** jaw open for 1.2 s or more (talking opens and closes it every syllable).
+ * - **Nods / head drop:** head 18° or more off where it normally sits (down, or fallen back),
+ *   either a quick dip that comes back or held for 1.5 s.
+ * - **Looking away:** head turned 25° or more from where it normally points, or the face gone
+ *   from view, for 2.5 s: the neck turned, eyes off the road.
+ *
+ * "Shut", "normal pitch" and "normal yaw" are learned per person and per mount from the frames
+ * where they look alert: on-device 2026-12-06 one driver's closed eyes still read 0.21 open,
+ * a yawn peaked at jaw 0.33, and "facing the phone" was yaw −7…−25.
  *
  * Events count over the last [EVENT_WINDOW_MS], so the level eases back down after a break.
  * Same caveat as [AttentionMonitor]: a phone on a dash mount is a nudge that is sometimes
  * wrong (sunglasses, night, glare), not a safety system. One instance per watching window;
  * not thread-safe, feed it from one collector.
  */
-class DrowsinessAssessor(
-    private val roadYawCenter: Float = FaceSignal.ROAD_YAW_CENTER
-) {
+class DrowsinessAssessor {
     private val eyeSamples = ArrayDeque<Pair<Long, Boolean>>()
     private val yawns = ArrayDeque<Long>()
     private val nods = ArrayDeque<Long>()
@@ -56,23 +58,33 @@ class DrowsinessAssessor(
     private var eyesShutSince: Long? = null
     private var microsleepCounted = false
     private var headOffSince: Long? = null
+    private var headDropCounted = false
     private var offRoadSince: Long? = null
     private var lookAwayCounted = false
-    /** Where this driver's head normally sits on this mount, learned while they're alert. */
+    private var lastFaceAt: Long? = null
+    /** Where this driver's head normally sits and points on this mount, learned while they're alert. */
     private var baselinePitch: Float? = null
+    private var baselineYaw: Float? = null
+    /** How open this driver's eyes are when awake. */
+    private var baselineEyes = 0.85f
+    private val shutBelow get() = maxOf(SHUT_EYES_OPEN, baselineEyes * SHUT_FRACTION)
+    private val heavyBelow get() = maxOf(HEAVY_EYES_OPEN, baselineEyes * HEAVY_FRACTION)
 
     fun observe(driver: FaceSignal?, now: Long): SleepinessAssessment {
         var cue: SleepinessCue? = null
         if (driver == null) {
-            // Face lost (turned right away, hand over it): stop any running episode, don't count it.
             jawOpenSince = null; eyesShutSince = null; headOffSince = null
+            // A face that was there a moment ago and is now gone has usually turned right away.
+            cue = trackFaceGone(now)
         } else {
-            eyeSamples.addLast(now to (driver.eyesOpen < HEAVY_EYES_OPEN))
+            lastFaceAt = now
+            if (driver.eyesOpen > 0.5f) baselineEyes += (driver.eyesOpen - baselineEyes) * BASELINE_RATE
+            eyeSamples.addLast(now to (driver.eyesOpen < heavyBelow))
             val yawn = trackYawn(driver, now)
             val microsleep = trackMicrosleep(driver, now)
             val nod = trackNod(driver, now)
-            cue = microsleep ?: nod ?: yawn
-            trackLookAway(driver, now)
+            val away = trackLookAway(driver, now)
+            cue = microsleep ?: nod ?: yawn ?: away
         }
         prune(now)
         val signals = signals()
@@ -94,7 +106,7 @@ class DrowsinessAssessor(
     }
 
     private fun trackMicrosleep(face: FaceSignal, now: Long): SleepinessCue? {
-        if (face.eyesOpen >= SHUT_EYES_OPEN) {
+        if (face.eyesOpen >= shutBelow) {
             eyesShutSince = null; microsleepCounted = false
             return null
         }
@@ -112,32 +124,56 @@ class DrowsinessAssessor(
         val offBy = base?.let { kotlin.math.abs(face.headPitchDegrees - it) } ?: 0f
         if (base == null || offBy < NOD_DEGREES) {
             val since = headOffSince
-            headOffSince = null
+            val counted = headDropCounted
+            headOffSince = null; headDropCounted = false
             // Learn the resting pitch only from upright, eyes-open frames.
             if (face.eyesOpen > 0.5f && face.jawOpen < YAWN_JAW_OPEN) {
                 baselinePitch = base?.let { it + (face.headPitchDegrees - it) * BASELINE_RATE } ?: face.headPitchDegrees
             }
-            // Back up after a short drop: that was a nod. A long one was just looking down.
-            if (since != null && now - since in NOD_MIN_MS..NOD_MAX_MS) {
+            // A quick dip that came back up: a nod.
+            if (since != null && !counted && now - since >= NOD_MIN_MS) {
                 nods.addLast(now)
                 return SleepinessCue.NOD
             }
             return null
         }
-        if (headOffSince == null) headOffSince = now
+        val since = headOffSince ?: now.also { headOffSince = it }
+        // Still down: the head has dropped, don't wait for it to come back.
+        if (!headDropCounted && now - since >= HEAD_DROP_MS) {
+            headDropCounted = true
+            nods.addLast(now)
+            return SleepinessCue.NOD
+        }
         return null
     }
 
-    private fun trackLookAway(face: FaceSignal, now: Long) {
-        if (face.isLookingAtRoad(roadYawCenter) || face.eyesOpen < FaceSignal.EYES_OPEN_THRESHOLD) {
+    private fun trackLookAway(face: FaceSignal, now: Long): SleepinessCue? {
+        val base = baselineYaw
+        val offBy = base?.let { kotlin.math.abs(face.headYawDegrees - it) } ?: 0f
+        if (base == null || offBy < LOOK_AWAY_DEGREES) {
             offRoadSince = null; lookAwayCounted = false
-            return
+            if (face.eyesOpen > 0.5f) {
+                baselineYaw = base?.let { it + (face.headYawDegrees - it) * BASELINE_RATE } ?: face.headYawDegrees
+            }
+            return null
         }
+        return lookedAway(now)
+    }
+
+    private fun trackFaceGone(now: Long): SleepinessCue? {
+        val seen = lastFaceAt ?: return null
+        if (now - seen > FACE_GONE_FORGET_MS) { lastFaceAt = null; offRoadSince = null; return null }
+        return lookedAway(now)
+    }
+
+    private fun lookedAway(now: Long): SleepinessCue? {
         val since = offRoadSince ?: now.also { offRoadSince = it }
         if (!lookAwayCounted && now - since >= LOOK_AWAY_MS) {
             lookAwayCounted = true
             lookAways.addLast(now)
+            return SleepinessCue.LOOK_AWAY
         }
+        return null
     }
 
     private fun prune(now: Long) {
@@ -166,15 +202,20 @@ class DrowsinessAssessor(
         }
 
         const val HEAVY_EYES_OPEN = 0.35f
+        const val HEAVY_FRACTION = 0.45f
         const val SHUT_EYES_OPEN = 0.2f
+        const val SHUT_FRACTION = 0.38f
         const val MICROSLEEP_MS = 1_200L
-        const val YAWN_JAW_OPEN = 0.45f
-        const val YAWN_MS = 1_500L
+        const val YAWN_JAW_OPEN = 0.28f
+        const val YAWN_MS = 1_200L
         const val NOD_DEGREES = 18f
         const val NOD_MIN_MS = 300L
-        const val NOD_MAX_MS = 4_000L
+        const val HEAD_DROP_MS = 1_500L
         const val BASELINE_RATE = 0.02f
-        const val LOOK_AWAY_MS = 4_000L
+        const val LOOK_AWAY_DEGREES = 25f
+        const val LOOK_AWAY_MS = 2_500L
+        /** Gone longer than this, they've left the seat or the camera lost them: not "looking away". */
+        const val FACE_GONE_FORGET_MS = 30_000L
         const val PERCLOS_WINDOW_MS = 60_000L
         /** ~5 s of frames at 6 fps before PERCLOS means anything. */
         const val MIN_PERCLOS_SAMPLES = 30
