@@ -14,6 +14,8 @@ data class ExpressionFrame(
     val mouthOpen: Float = 0f,
     val mouthCurve: Float = 0f,
     val tongue: Float = 0f,
+    /** 0 = dry, 1 = tears streaming from both eyes. */
+    val tears: Float = 0f,
     val closedEye: ClosedEye = ClosedEye.NONE,
     val holdMs: Long = 260L
 )
@@ -50,6 +52,13 @@ fun Reaction.poseFrames(): List<ExpressionFrame> = when (this) {
     )
     Reaction.SAD -> listOf(
         ExpressionFrame(eyeOpenness = 0.55f, eyeCurve = -0.6f, mouthCurve = -0.7f, holdMs = 900)
+    )
+    Reaction.CRY -> listOf( // lip wobbles, eyes squeeze, tears roll
+        ExpressionFrame(eyeOpenness = 0.6f, eyeCurve = -0.5f, mouthCurve = -0.6f, tears = 0.5f, holdMs = 500),
+        ExpressionFrame(eyeOpenness = 0.35f, eyeCurve = -0.8f, mouthOpen = 0.25f, mouthCurve = -0.9f, tears = 1f, holdMs = 700),
+        ExpressionFrame(eyeOpenness = 0.45f, eyeCurve = -0.7f, mouthOpen = 0.1f, mouthCurve = -0.8f, tears = 1f, holdMs = 700),
+        ExpressionFrame(eyeOpenness = 0.35f, eyeCurve = -0.8f, mouthOpen = 0.25f, mouthCurve = -0.9f, tears = 1f, holdMs = 700),
+        ExpressionFrame(eyeOpenness = 0.55f, eyeCurve = -0.6f, mouthCurve = -0.7f, tears = 0.4f, holdMs = 600)
     )
     Reaction.HEART -> listOf( // love / kiss
         ExpressionFrame(eyeCurve = 1f, mouthOpen = 0.15f, mouthCurve = 0.8f, holdMs = 700)

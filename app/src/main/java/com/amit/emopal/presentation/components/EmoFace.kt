@@ -100,6 +100,7 @@ fun EmoFace(
         active?.tongue ?: expression.tongue,
         tween(480, easing = FastOutSlowInEasing), label = "tongue"
     )
+    val tears by animateFloatAsState(active?.tears ?: 0f, tween(400), label = "tears")
     val closedEyeAmount by animateFloatAsState(
         if ((active?.closedEye ?: ClosedEye.NONE) != ClosedEye.NONE) 1f else 0f,
         tween(140), label = "closedEye"
@@ -109,6 +110,13 @@ fun EmoFace(
     // is. EXCITED bounces, SLEEPY/ASLEEP barely sways, everything else sits in between.
     val tempo = mood.idleTempo()
     val idle = rememberInfiniteTransitionSafe()
+    // Tears loop on their own clock so each drop keeps rolling for as long as the cry holds.
+    val tearFall by idle.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1_100)),
+        label = "tearFall"
+    )
     val bob by idle.animateFloat(
         initialValue = -4f * motion * tempo.amplitude,
         targetValue = 4f * motion * tempo.amplitude,
@@ -187,6 +195,20 @@ fun EmoFace(
                             curve = mouthCurve,
                             color = color
                         )
+                    }
+                    if (tears > 0.02f) {
+                        val tearColor = TearBlue.copy(alpha = glowAlpha * tears)
+                        // Outer half of each eye, so the drops roll down the cheeks, clear of the mouth.
+                        for ((eye, side) in listOf(left to -1f, right to 1f)) {
+                            drawTears(
+                                start = Offset(eye.x + side * eyeWidth * 0.3f, eyeY + eyeHeight * 0.35f),
+                                fallDistance = eyeHeight * 1.25f,
+                                size = eyeWidth * 0.16f,
+                                progress = tearFall,
+                                amount = tears,
+                                color = tearColor
+                            )
+                        }
                     }
                     if (tongue > 0.05f) {
                         drawTongue(
@@ -282,6 +304,38 @@ private fun DrawScope.drawTongue(center: Offset, width: Float, extension: Float)
         size = Size(width, width * 1.15f * extension),
         cornerRadius = CornerRadius(width * 0.5f)
     )
+}
+
+private val TearBlue = Color(0xFF7FD3FF)
+
+/**
+ * Two drops per eye, half a cycle apart, rolling from the lower lid down the cheek and fading
+ * as they fall. Each is a circle with a pointed top — the shape everyone reads as a tear.
+ */
+private fun DrawScope.drawTears(
+    start: Offset,
+    fallDistance: Float,
+    size: Float,
+    progress: Float,
+    amount: Float,
+    color: Color
+) {
+    for (phase in floatArrayOf(0f, 0.5f)) {
+        val p = (progress + phase) % 1f
+        val alpha = (1f - p) * color.alpha
+        if (alpha <= 0.01f) continue
+        val c = Offset(start.x, start.y + fallDistance * p)
+        val r = size * (0.7f + 0.3f * amount)
+        val drop = Path().apply {
+            moveTo(c.x, c.y - r * 2.1f)
+            quadraticBezierTo(c.x + r * 0.95f, c.y - r * 0.6f, c.x + r, c.y)
+            quadraticBezierTo(c.x + r, c.y + r, c.x, c.y + r)
+            quadraticBezierTo(c.x - r, c.y + r, c.x - r, c.y)
+            quadraticBezierTo(c.x - r * 0.95f, c.y - r * 0.6f, c.x, c.y - r * 2.1f)
+            close()
+        }
+        drawPath(drop, color.copy(alpha = alpha))
+    }
 }
 
 /**

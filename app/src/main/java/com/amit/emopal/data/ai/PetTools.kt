@@ -108,7 +108,8 @@ object PetTools {
         description = "Play a one-shot expression on the pet's face. Call this for a momentary " +
             "reaction to something just said or done — not for how someone is generally feeling " +
             "over the conversation (that's reportMood). One of: happy, wink, tongue, surprised, " +
-            "sleepy, sad, love, angry, excited, sneeze.",
+            "sleepy, sad, cry (tears — when asked to cry or something is truly heartbreaking), love, " +
+            "angry, excited, sneeze.",
         parameters = mapOf("expression" to Schema.string("The expression name"))
     )
 

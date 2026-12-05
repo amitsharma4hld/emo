@@ -2,7 +2,7 @@ package com.amit.emopal.domain.model
 
 /** A one-shot animation cue. Transient by design: it is never persisted. */
 enum class Reaction {
-    MUNCH, GIGGLE, SPARKLE, HEART, YAWN, WAKE_UP, GRUMPY, WINK, SILLY, SAD, SNEEZE;
+    MUNCH, GIGGLE, SPARKLE, HEART, YAWN, WAKE_UP, GRUMPY, WINK, SILLY, SAD, CRY, SNEEZE;
 
     companion object {
         /**
@@ -18,7 +18,8 @@ enum class Reaction {
                 "tongue" in w || "silly" in w -> SILLY
                 "surpris" in w || "shock" in w -> SPARKLE
                 "sleep" in w || "tired" in w || "yawn" in w -> YAWN
-                "sad" in w || "upset" in w || "cry" in w -> SAD
+                "cry" in w || "tear" in w || "weep" in w || "sob" in w || "aansu" in w || "rona" in w -> CRY
+                "sad" in w || "upset" in w -> SAD
                 "love" in w || "kiss" in w || "hug" in w -> HEART
                 "angry" in w || "mad" in w || "grump" in w -> GRUMPY
                 "excit" in w || "alert" in w -> WAKE_UP
