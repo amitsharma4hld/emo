@@ -161,7 +161,7 @@ async function telemetry(req, res) {
 // ── HTTP routing ────────────────────────────────────────────────────────────────────────────
 
 const server = http.createServer(async (req, res) => {
-  if (req.method === "GET" && req.url === "/healthz") return send(res, 200, { ok: true });
+  if (req.method === "GET" && req.url === "/health") return send(res, 200, { ok: true });
   if (req.method !== "POST") return send(res, 404, { error: { code: 404, status: "NOT_FOUND", message: "Unknown route" } });
   if (!keyMatches(req.headers["x-emo-key"])) {
     return send(res, 401, { error: { code: 401, status: "UNAUTHENTICATED", message: "Bad app key" } });

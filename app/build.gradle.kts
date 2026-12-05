@@ -33,7 +33,7 @@ val elevenLabsApiKey: String = localProperties.getProperty("ELEVENLABS_API_KEY",
 val elevenLabsVoiceId: String = localProperties.getProperty("ELEVENLABS_VOICE_ID", "")
 // Gemini Live native audio (GeminiLiveConversationEngine). On unless GEMINI_LIVE=false; the
 // text engine is the automatic fallback either way. GEMINI_LIVE_MODEL pins one model id ahead of
-// the built-in chain; GEMINI_LIVE_VOICE picks the prebuilt voice.
+// the built-in chain; GEMINI_LIVE_VOICE picks the prebuilt voice (keep it a male voice: PersonaPrompt uses masculine Hindi forms).
 val geminiLiveEnabled: Boolean = localProperties.getProperty("GEMINI_LIVE", "true").trim().lowercase() !in setOf("0", "false", "no", "off")
 val geminiLiveModel: String = localProperties.getProperty("GEMINI_LIVE_MODEL", "").trim()
 val geminiLiveVoice: String = localProperties.getProperty("GEMINI_LIVE_VOICE", "Puck").trim()
