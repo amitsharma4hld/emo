@@ -203,6 +203,8 @@ object LiveSetup {
                     })
                 })
                 if (extras) put("enableAffectiveDialog", true)
+                // No thinkingConfig: Vertex rejects it for gemini-3.8-live on this project
+                // ("not allowlisted to customize the thinking level", close 1007, 2026-12-05).
             })
             if (extras) put("proactivity", buildJsonObject { put("proactiveAudio", true) })
             put("systemInstruction", buildJsonObject {

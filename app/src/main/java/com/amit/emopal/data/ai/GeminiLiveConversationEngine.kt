@@ -160,6 +160,15 @@ class GeminiLiveConversationEngine @Inject constructor(
         private val toolJobs = ConcurrentHashMap<String, Job>()
         private val recentCalls = ArrayDeque<Pair<String, Long>>()
         private var followUpJob: Job? = null
+        /**
+         * A tool was called and EMO hasn't spoken since. Vertex Live ends the tool-calling step
+         * with its own `turnComplete` (measured 2026-12-05: ~30 ms after the `toolCall`, before
+         * any tool response), and the spoken answer comes as a second model turn. Treating that
+         * first one as the end of the exchange closed a "play music" session before EMO said
+         * anything. While this is set, `turnComplete` is intermediate; see [onTurnComplete].
+         */
+        @Volatile private var awaitingToolReply = false
+        private var toolReplyWatchdog: Job? = null
 
         // ── Mic gate (no echo cancelling available) ──
         private val echoSafe: Boolean get() = route.echoSafe || mic.echoCancelling
@@ -219,7 +228,10 @@ class GeminiLiveConversationEngine @Inject constructor(
         private suspend fun handle(message: LiveServerMessage) {
             when (message) {
                 is LiveServerMessage.Content -> onContent(message)
-                is LiveServerMessage.ToolCall -> message.calls.forEach(::startTool)
+                is LiveServerMessage.ToolCall -> {
+                    awaitingToolReply = true
+                    message.calls.forEach(::startTool)
+                }
                 is LiveServerMessage.ToolCallCancellation -> message.ids.forEach { id ->
                     toolJobs.remove(id)?.let {
                         Log.d(TAG, "tool call $id cancelled by server")
@@ -249,6 +261,8 @@ class GeminiLiveConversationEngine @Inject constructor(
                 record?.onInputTranscript(text)
             }
             if (content.interrupted) {
+                awaitingToolReply = false
+                toolReplyWatchdog?.cancel()
                 Log.d(TAG, "interrupted by the driver — silencing")
                 val silencedAt = silence()
                 record?.onInterrupted(silencedAt)
@@ -258,6 +272,10 @@ class GeminiLiveConversationEngine @Inject constructor(
                 toolJobs.values.forEach { it.cancel() }
                 toolJobs.clear()
                 synchronized(said) { said.setLength(0) }
+            }
+            if ((content.audioBase64.isNotEmpty() || !content.outputTranscript.isNullOrEmpty()) && !dropUntilTurnEnd) {
+                awaitingToolReply = false
+                toolReplyWatchdog?.cancel()
             }
             if (content.audioBase64.isNotEmpty() && !dropUntilTurnEnd) {
                 if (!modelTurnActive) {
@@ -290,6 +308,23 @@ class GeminiLiveConversationEngine @Inject constructor(
         }
 
         private fun onTurnComplete() {
+            if (awaitingToolReply) {
+                Log.d(TAG, "turnComplete after a tool call — waiting for the spoken reply")
+                toolReplyWatchdog?.cancel()
+                toolReplyWatchdog = scope.launch {
+                    // Tools first (bounded by CALL_TIMEOUT_MS each), then the model's answer.
+                    while (toolJobs.isNotEmpty()) delay(100)
+                    delay(TOOL_REPLY_WAIT_MS)
+                    if (awaitingToolReply) {
+                        // The model chose not to speak after the tool (allowed with proactive
+                        // audio). Close the exchange so music hand-off and timing still happen.
+                        Log.d(TAG, "no spoken reply ${TOOL_REPLY_WAIT_MS}ms after tools — closing the turn")
+                        awaitingToolReply = false
+                        onTurnComplete()
+                    }
+                }
+                return
+            }
             emitHeardIfAny()
             val reply = synchronized(said) { said.toString().trim().also { said.setLength(0) } }
             if (reply.isNotEmpty()) Log.d(TAG, "said: $reply")
@@ -422,7 +457,7 @@ class GeminiLiveConversationEngine @Inject constructor(
          * turn now would cut EMO off mid-sentence.
          */
         override suspend fun sendText(text: String) {
-            if (modelTurnActive || toolJobs.isNotEmpty()) {
+            if (modelTurnActive || awaitingToolReply || toolJobs.isNotEmpty()) {
                 Log.d(TAG, "turn in progress, folding into context: $text")
                 synchronized(contextLock) { if (pendingContext.isNotEmpty()) pendingContext.append('\n'); pendingContext.append(text) }
                 return
@@ -439,7 +474,7 @@ class GeminiLiveConversationEngine @Inject constructor(
          *  without completing a turn, so they ride along with whatever the driver says next. */
         override suspend fun updateContext(summary: String) {
             synchronized(contextLock) { pendingContext.setLength(0); pendingContext.append("[background, don't reply to this] $summary") }
-            if (!modelTurnActive) flushPendingContext()
+            if (!modelTurnActive && !awaitingToolReply && toolJobs.isEmpty()) flushPendingContext()
         }
 
         private fun flushPendingContext() {
@@ -456,6 +491,8 @@ class GeminiLiveConversationEngine @Inject constructor(
             if (!modelTurnActive && player?.isAudible() != true) return
             Log.d(TAG, "interrupted from the app — silencing and listening")
             dropUntilTurnEnd = true
+            awaitingToolReply = false
+            toolReplyWatchdog?.cancel()
             val silencedAt = silence()
             record?.onInterrupted(silencedAt)
             toolJobs.values.forEach { it.cancel() }
@@ -513,7 +550,7 @@ class GeminiLiveConversationEngine @Inject constructor(
             followUpJob?.cancel()
             followUpJob = scope.launch {
                 delay(FOLLOW_UP_MS)
-                if (!modelTurnActive && toolJobs.isEmpty() &&
+                if (!modelTurnActive && !awaitingToolReply && toolJobs.isEmpty() &&
                     System.currentTimeMillis() - lastActivityAt >= FOLLOW_UP_MS &&
                     deviceAudio.isMusicPlaying()
                 ) {
@@ -553,6 +590,8 @@ class GeminiLiveConversationEngine @Inject constructor(
         const val MAX_QUEUED_BYTES = 96_000L
         const val ECHO_TAIL_MS = 250L
         const val SPEAKING_EVENT_INTERVAL_MS = 200L
+        /** After every tool has answered, how long to wait for EMO to speak before closing the turn. */
+        const val TOOL_REPLY_WAIT_MS = 8_000L
 
         /** Voice-only rules on top of the shared persona prompt. */
         const val LIVE_VOICE_NOTES = """
