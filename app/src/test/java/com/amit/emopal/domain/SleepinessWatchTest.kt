@@ -192,4 +192,13 @@ class SleepinessWatchTest {
         assertEquals(DriverLanguage.HINGLISH, DriverLanguage.detect("எனக்கு தூக்கம் வருது"))
         assertNull(DriverLanguage.detect("..."))
     }
+
+    @Test
+    fun `a yawn that tips the head back is one yawn, not nods`() {
+        val a = DrowsinessAssessor()
+        a.feed(0, 10_000, face(pitch = 0f))
+        val yawn = a.feed(10_000, 12_500, face(jaw = 0.6f, pitch = 25f)) +
+            a.feed(12_500, 13_500, face(pitch = 0f))
+        assertEquals(listOf(SleepinessCue.YAWN), yawn.mapNotNull { it.cue })
+    }
 }

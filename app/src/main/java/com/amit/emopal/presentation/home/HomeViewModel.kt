@@ -831,7 +831,7 @@ class HomeViewModel @Inject constructor(
                 // EMO's own voice, in whatever language they speak. If an urgent one isn't being
                 // said within a few seconds (EMO mid-sentence, network stalled), the phone says it.
                 val sentAt = clock.now()
-                open.sendText("[${prompt.modelHint}]")
+                if (prompt.urgent) open.sendUrgent("[${prompt.modelHint}]") else open.sendText("[${prompt.modelHint}]")
                 if (prompt.urgent) viewModelScope.launch {
                     delay(URGENT_FALLBACK_MS)
                     if (lastEmoAudioAt < sentAt) {

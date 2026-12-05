@@ -476,6 +476,20 @@ class GeminiLiveConversationEngine @Inject constructor(
             connection.sendText(text, turnComplete = true)
         }
 
+        /**
+         * A safety warning can't queue behind EMO's current sentence (on-device 2026-12-06:
+         * "pull over" came 6–7 s late, folded into context until the turn ended). Silence what's
+         * playing and send it now; new client content makes the server drop its current reply.
+         */
+        override suspend fun sendUrgent(text: String) {
+            if (modelTurnActive || player?.isAudible() == true) {
+                Log.d(TAG, "urgent: cutting EMO off for $text")
+                silence()
+            }
+            lastActivityAt = System.currentTimeMillis()
+            connection.sendText(text, turnComplete = true)
+        }
+
         /** Background facts the model should know without answering them: added to context
          *  without completing a turn, so they ride along with whatever the driver says next. */
         override suspend fun updateContext(summary: String) {

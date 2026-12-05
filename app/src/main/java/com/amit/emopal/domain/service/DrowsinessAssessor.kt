@@ -121,6 +121,12 @@ class DrowsinessAssessor {
 
     private fun trackNod(face: FaceSignal, now: Long): SleepinessCue? {
         val base = baselinePitch
+        // A yawn tips the head back: that's the yawn, not a nod (on-device 2026-12-06, one yawn
+        // read as three nods).
+        if (face.jawOpen >= YAWN_JAW_OPEN) {
+            headOffSince = null; headDropCounted = true
+            return null
+        }
         val offBy = base?.let { kotlin.math.abs(face.headPitchDegrees - it) } ?: 0f
         if (base == null || offBy < NOD_DEGREES) {
             val since = headOffSince
@@ -130,8 +136,10 @@ class DrowsinessAssessor {
             if (face.eyesOpen > 0.5f && face.jawOpen < YAWN_JAW_OPEN) {
                 baselinePitch = base?.let { it + (face.headPitchDegrees - it) * BASELINE_RATE } ?: face.headPitchDegrees
             }
-            // A quick dip that came back up: a nod.
-            if (since != null && !counted && now - since >= NOD_MIN_MS) {
+            // A quick dip that came back up: a nod (one per head movement, not per frame wobble).
+            if (since != null && !counted && now - since >= NOD_MIN_MS &&
+                now - (nods.lastOrNull() ?: Long.MIN_VALUE / 2) >= NOD_REFRACTORY_MS
+            ) {
                 nods.addLast(now)
                 return SleepinessCue.NOD
             }
@@ -139,7 +147,9 @@ class DrowsinessAssessor {
         }
         val since = headOffSince ?: now.also { headOffSince = it }
         // Still down: the head has dropped, don't wait for it to come back.
-        if (!headDropCounted && now - since >= HEAD_DROP_MS) {
+        if (!headDropCounted && now - since >= HEAD_DROP_MS &&
+            now - (nods.lastOrNull() ?: Long.MIN_VALUE / 2) >= NOD_REFRACTORY_MS
+        ) {
             headDropCounted = true
             nods.addLast(now)
             return SleepinessCue.NOD
@@ -211,6 +221,7 @@ class DrowsinessAssessor {
         const val NOD_DEGREES = 18f
         const val NOD_MIN_MS = 300L
         const val HEAD_DROP_MS = 1_500L
+        const val NOD_REFRACTORY_MS = 3_000L
         const val BASELINE_RATE = 0.02f
         const val LOOK_AWAY_DEGREES = 25f
         const val LOOK_AWAY_MS = 2_500L

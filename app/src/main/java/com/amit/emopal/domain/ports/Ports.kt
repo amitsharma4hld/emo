@@ -59,6 +59,9 @@ interface ConversationEngine {
 interface ConversationSession {
     val events: Flow<CompanionEvent>
     suspend fun sendText(text: String)
+    /** Like [sendText], but for a safety warning: cuts off whatever EMO is saying and goes now,
+     *  instead of waiting for the current sentence to end. */
+    suspend fun sendUrgent(text: String) = sendText(text)
     /** Ambient context the model should know without the user saying it. */
     suspend fun updateContext(summary: String)
     /** Drop whatever EMO is answering right now — mid-thought or mid-sentence — and go straight
