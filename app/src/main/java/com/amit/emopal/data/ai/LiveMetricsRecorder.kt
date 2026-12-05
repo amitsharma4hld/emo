@@ -61,7 +61,8 @@ data class LiveHud(
 @Singleton
 class LiveMetricsRecorder @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val gemini: GeminiClient
+    private val gemini: GeminiClient,
+    private val usageLog: com.amit.emopal.data.usage.UsageLog
 ) {
     private val _hud = MutableStateFlow<LiveHud?>(null)
     val hud: StateFlow<LiveHud?> = _hud.asStateFlow()
@@ -203,10 +204,13 @@ class LiveMetricsRecorder @Inject constructor(
             }
             Log.i(TAG, "session $id: $row")
             io.launch {
+                usageLog.append(row)
+                // Fixed columns, empty when unknown: rows used to drop absent latency columns and
+                // shift everything after them (on-device 2026-12-06: 26, 28 and 29 columns).
                 appendCsv(
                     "live_sessions.csv",
-                    row.keys.joinToString(","),
-                    row.values.joinToString(",") { csv(it.toString().trim('"')) }
+                    SESSION_COLUMNS.joinToString(","),
+                    SESSION_COLUMNS.joinToString(",") { key -> csv(row[key]?.toString()?.trim('"').orEmpty()) }
                 )
                 val stored = gemini.postTelemetry(row)
                 Log.d(TAG, "telemetry ${if (stored) "sent" else "not sent (no proxy or failed)"}")
@@ -234,6 +238,10 @@ class LiveMetricsRecorder @Inject constructor(
         val folder = dir ?: return
         runCatching {
             val file = File(folder, name)
+            // A file started with other columns is set aside rather than mixed with these.
+            if (file.exists() && file.bufferedReader().use { it.readLine() } != header) {
+                file.renameTo(File(folder, name.removeSuffix(".csv") + "_v1.csv"))
+            }
             if (!file.exists()) file.writeText(header + "\n")
             file.appendText(line + "\n")
         }.onFailure { Log.w(TAG, "couldn't write $name", it) }
@@ -241,6 +249,15 @@ class LiveMetricsRecorder @Inject constructor(
 
     private companion object {
         const val TAG = "LiveMetrics"
+
+        val SESSION_COLUMNS = listOf(
+            "session_id", "install_id", "engine", "model", "route", "started_at", "duration_s",
+            "drive_minutes", "turns", "input_audio_s", "output_audio_s", "prompt_tokens",
+            "response_tokens", "total_tokens", "input_audio_tokens", "output_audio_tokens",
+            "input_text_tokens", "output_text_tokens", "tool_calls", "tool_failures",
+            "tool_cancellations", "interruptions", "false_interruptions", "latency_p50_ms",
+            "latency_p90_ms", "interrupt_p50_ms", "reconnects", "est_cost_usd", "app_version"
+        )
 
         fun csv(value: String): String =
             if (value.any { it == ',' || it == '"' || it == '\n' }) "\"" + value.replace("\"", "\"\"").replace('\n', ' ') + "\""

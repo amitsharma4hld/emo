@@ -69,14 +69,17 @@ class MainActivity : ComponentActivity() {
                 var showSettings by remember { mutableStateOf(false) }
                 var showMemory by remember { mutableStateOf(false) }
                 var showCabinMembers by remember { mutableStateOf(false) }
+                var showUsage by remember { mutableStateOf(false) }
                 when {
                     isCoverScreen -> CoverHomeRoute()
                     showMemory -> MemoryRoute(onBack = { showMemory = false })
                     showCabinMembers -> CabinMembersRoute(onBack = { showCabinMembers = false })
+                    showUsage -> com.amit.emopal.presentation.usage.UsageRoute(onBack = { showUsage = false })
                     showSettings -> SettingsRoute(
                         onBack = { showSettings = false },
                         onOpenMemory = { showMemory = true },
-                        onOpenCabinMembers = { showCabinMembers = true }
+                        onOpenCabinMembers = { showCabinMembers = true },
+                        onOpenUsage = { showUsage = true }
                     )
                     else -> HomeRoute(
                         externalOpener = opener,

@@ -38,7 +38,8 @@ fun SettingsRoute(
     viewModel: SettingsViewModel = hiltViewModel(),
     onBack: () -> Unit,
     onOpenMemory: () -> Unit = {},
-    onOpenCabinMembers: () -> Unit = {}
+    onOpenCabinMembers: () -> Unit = {},
+    onOpenUsage: () -> Unit = {}
 ) {
     var enabled by remember { mutableStateOf(viewModel.autoLaunchEnabled()) }
     var delaySeconds by remember { mutableStateOf(viewModel.autoLaunchDelaySeconds()) }
@@ -76,6 +77,7 @@ fun SettingsRoute(
         onRecognitionEnabledChange = viewModel::setRecognitionEnabled,
         onOpenMemory = onOpenMemory,
         onOpenCabinMembers = onOpenCabinMembers,
+        onOpenUsage = onOpenUsage,
         onBack = onBack
     )
 }
@@ -98,6 +100,7 @@ fun SettingsScreen(
     onRecognitionEnabledChange: (Boolean) -> Unit,
     onOpenMemory: () -> Unit,
     onOpenCabinMembers: () -> Unit,
+    onOpenUsage: () -> Unit,
     onBack: () -> Unit
 ) {
     Scaffold(
@@ -249,6 +252,23 @@ fun SettingsScreen(
                     )
                 }
                 TextButton(onClick = onOpenMemory) { Text("Open") }
+            }
+
+            Spacer(Modifier.height(20.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Usage & cost", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        "What EMO's voice conversations have cost, per day, per conversation and per shift.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+                TextButton(onClick = onOpenUsage) { Text("Open") }
             }
         }
     }
