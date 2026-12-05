@@ -175,6 +175,95 @@ class GeminiClient @Inject constructor(
         caller: String = "chat"
     ): GeminiChat = GeminiChat(this, systemInstruction, tools, policy, caller)
 
+    // ── Gemini Live (native audio over a WebSocket) ───────────────────────────────────────────
+
+    /** Whether this backend can open a Live session at all (Vertex API-key mode can't). */
+    fun supportsLive(): Boolean = runCatching { backend.liveEndpoint() != null }.getOrDefault(false)
+
+    /**
+     * Opens a Gemini Live session: connects, sends the setup [setupFor] builds for each model in
+     * turn, and returns the first connection whose setup the server accepted. A model the backend
+     * doesn't serve fails as a closed socket during setup, not a clear error, so that's treated
+     * like the REST chain treats a 404: try the next one. [GeminiLiveUnavailableException] once
+     * every attempt has failed, which the router turns into a fallback to the text engine.
+     *
+     * [resumeModel] pins a reconnect to the model the session was already on: a resumption
+     * handle is only valid for the model that issued it.
+     */
+    suspend fun openLive(
+        setupFor: (attempt: LiveAttempt, wireModelName: String) -> JsonObject,
+        resumeModel: String? = null,
+        caller: String = "live"
+    ): GeminiLiveConnection {
+        val endpoint = backend.liveEndpoint()
+            ?: throw GeminiLiveUnavailableException("${backend.description} has no Live endpoint")
+        val attempts = if (resumeModel != null) {
+            endpoint.attempts.filter { it.model == resumeModel }.ifEmpty { listOf(LiveAttempt(resumeModel, extras = false)) }
+        } else endpoint.attempts
+        var lastError: Throwable? = null
+        for (attempt in attempts) {
+            val started = System.nanoTime()
+            try {
+                val connection = GeminiLiveConnection.connect(
+                    client = liveHttp,
+                    url = endpoint.url,
+                    headers = endpoint.headers + androidHeaders(),
+                    model = attempt.model,
+                    setup = setupFor(attempt, endpoint.wireModelName(attempt.model)),
+                    setupTimeoutMs = LIVE_SETUP_TIMEOUT_MS
+                )
+                Log.i(TAG, "$caller: Live session on ${attempt.model} (extras=${attempt.extras}) ready in ${(System.nanoTime() - started) / 1_000_000}ms via ${backend.description}")
+                return connection
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "$caller: Live setup failed on ${attempt.model} (extras=${attempt.extras}): ${e.message}")
+                lastError = e
+            }
+        }
+        throw GeminiLiveUnavailableException("No Live model accepted the session", lastError)
+    }
+
+    /**
+     * One row of fleet telemetry (counts and timings only) to the proxy's `/v1/telemetry`, which
+     * streams it into BigQuery. Best-effort: false with no proxy configured or on any failure.
+     */
+    suspend fun postTelemetry(row: JsonObject): Boolean {
+        val proxy = runCatching { backend }.getOrNull() as? GeminiBackend.VertexProxy ?: return false
+        val request = Request.Builder()
+            .url(proxy.telemetryUrl())
+            .header(proxy.authHeader, proxy.apiKey)
+            .post(row.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        return runCatching {
+            suspendCancellableCoroutine { cont ->
+                val call = http.newCall(request)
+                cont.invokeOnCancellation { call.cancel() }
+                call.enqueue(object : Callback {
+                    override fun onFailure(call: Call, e: IOException) { if (cont.isActive) cont.resume(false) }
+                    override fun onResponse(call: Call, response: Response) {
+                        response.use { if (cont.isActive) cont.resume(it.isSuccessful) }
+                    }
+                })
+            }
+        }.getOrDefault(false)
+    }
+
+    private fun androidHeaders(): Map<String, String> = buildMap {
+        put("X-Android-Package", context.packageName)
+        androidCert?.let { put("X-Android-Cert", it) }
+    }
+
+    /** No read timeout: a Live socket sits quiet between turns. Pings keep NAT and Cloud Run's
+     *  idle tracking from dropping it, and surface a dead network within ~2 intervals. */
+    private val liveHttp: OkHttpClient by lazy {
+        http.newBuilder()
+            .readTimeout(0, TimeUnit.MILLISECONDS)
+            .pingInterval(15, TimeUnit.SECONDS)
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .build()
+    }
+
     // ── Native voice ──────────────────────────────────────────────────────────────────────────
 
     /**
@@ -340,6 +429,34 @@ class GeminiClient @Inject constructor(
          * Kept for anything that can afford the wait.
          */
         val AUDIO_MODEL_FALLBACKS = listOf("gemini-2.5-flash-tts")
+
+        /**
+         * Live models on Vertex, checked against the Vertex Live API overview on 2026-12-05:
+         * `gemini-3.8-live` is GA, served in asia-south1 (where the proxy points Live), and
+         * includes proactive audio. `gemini-live-2.5-flash-native-audio` is GA too and is the only
+         * one that needs affective dialog and proactive audio switched on in setup ([LiveAttempt.extras]);
+         * one localized docs page lists its retirement as 2026-12-13, so it's the fallback, not
+         * the primary. Its extras are tried first and dropped if setup rejects them.
+         */
+        val VERTEX_LIVE_ATTEMPTS = listOf(
+            LiveAttempt("gemini-3.8-live", extras = false),
+            LiveAttempt("gemini-live-2.5-flash-native-audio", extras = true),
+            LiveAttempt("gemini-live-2.5-flash-native-audio", extras = false),
+        )
+
+        /** Developer API names for the same two generations (direct API-key mode only). */
+        val DEVELOPER_LIVE_ATTEMPTS = listOf(
+            LiveAttempt("gemini-3.8-live", extras = false),
+            LiveAttempt("gemini-3.1-flash-live-preview", extras = false),
+            LiveAttempt("gemini-2.5-flash-native-audio-preview-12-2025", extras = false),
+        )
+
+        /** `GEMINI_LIVE_MODEL` in local.properties goes ahead of the built-in chain. */
+        internal fun liveAttempts(builtIn: List<LiveAttempt>, pinned: String): List<LiveAttempt> =
+            if (pinned.isBlank()) builtIn
+            else listOf(LiveAttempt(pinned, extras = false)) + builtIn.filterNot { it.model == pinned }
+
+        const val LIVE_SETUP_TIMEOUT_MS = 8_000L
 
         /**
          * Thinking is switched off differently in each Gemini generation:
@@ -603,6 +720,9 @@ sealed class GeminiBackend(
 ) {
     abstract fun generateContentUrl(modelName: String): String
 
+    /** Where a Live session connects, or null if this backend can't host one. */
+    open fun liveEndpoint(): LiveEndpoint? = null
+
     /**
      * Vertex AI via server/vertex-proxy on Cloud Run, which calls the project endpoint
      * (`locations/global`) as its own service account — no Google credential in the APK, only a
@@ -612,6 +732,17 @@ sealed class GeminiBackend(
     class VertexProxy(private val baseUrl: String, appKey: String) :
         GeminiBackend(appKey, "Vertex AI (Cloud Run proxy)", authHeader = "x-emo-key") {
         override fun generateContentUrl(modelName: String) = "$baseUrl/v1/models/$modelName:generateContent"
+
+        fun telemetryUrl() = "$baseUrl/v1/telemetry"
+
+        /** The proxy relays to Vertex Live and expands the bare model id to the project's
+         *  resource name, so the app sends just the id. */
+        override fun liveEndpoint() = LiveEndpoint(
+            url = baseUrl.replaceFirst("https://", "wss://").replaceFirst("http://", "ws://") + "/v1/live",
+            headers = mapOf(authHeader to apiKey),
+            attempts = GeminiClient.liveAttempts(GeminiClient.VERTEX_LIVE_ATTEMPTS, BuildConfig.GEMINI_LIVE_MODEL),
+            wireModelName = { it }
+        )
     }
 
     /** Vertex AI with an API key ("express mode"); same models, Vertex billing and quotas. */
@@ -623,8 +754,29 @@ sealed class GeminiBackend(
     class DeveloperApi(apiKey: String) : GeminiBackend(apiKey, "Gemini Developer API") {
         override fun generateContentUrl(modelName: String) =
             "https://generativelanguage.googleapis.com/v1beta/models/$modelName:generateContent"
+
+        override fun liveEndpoint() = LiveEndpoint(
+            url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent",
+            headers = mapOf(authHeader to apiKey),
+            attempts = GeminiClient.liveAttempts(GeminiClient.DEVELOPER_LIVE_ATTEMPTS, BuildConfig.GEMINI_LIVE_MODEL),
+            wireModelName = { "models/$it" }
+        )
     }
 }
+
+/** One model to try for a Live session; [extras] switches on affective dialog + proactive audio,
+ *  which only `gemini-live-2.5-flash-native-audio` needs set explicitly. */
+data class LiveAttempt(val model: String, val extras: Boolean)
+
+class LiveEndpoint(
+    val url: String,
+    val headers: Map<String, String>,
+    val attempts: List<LiveAttempt>,
+    val wireModelName: (String) -> String
+)
+
+/** No Live model could be reached: the router falls back to the text engine. */
+class GeminiLiveUnavailableException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
 
 /** No usable key / mode in local.properties. Not retriable: no model can fix configuration. */
 class GeminiConfigException(message: String) : IllegalStateException(message)

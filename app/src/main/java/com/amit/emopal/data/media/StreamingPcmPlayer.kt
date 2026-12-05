@@ -13,7 +13,12 @@ import kotlinx.coroutines.delay
  * callback, so it waits for the playback head to reach the last frame written — the caller only
  * re-arms speech recognition after it returns, so the mic never reopens onto EMO's own voice.
  */
-class StreamingPcmPlayer(private val sampleRate: Int) {
+class StreamingPcmPlayer(
+    private val sampleRate: Int,
+    /** Navigation-guidance by default (ducks music, like turn-by-turn). The Live engine uses
+     *  `USAGE_VOICE_COMMUNICATION` so its voice is the echo canceller's reference signal. */
+    private val usage: Int = AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE
+) {
 
     private var track: AudioTrack? = null
     /** A trailing odd byte from the last chunk; 16-bit samples can't be split across writes. */
@@ -50,6 +55,13 @@ class StreamingPcmPlayer(private val sampleRate: Int) {
             offset += n
         }
         framesWritten += size / 2
+    }
+
+    /** True while written audio hasn't finished playing: EMO is audible right now. */
+    fun isAudible(): Boolean {
+        val t = track ?: return false
+        if (stopped) return false
+        return (t.playbackHeadPosition.toLong() and 0xFFFFFFFFL) < framesWritten
     }
 
     /** Suspends until everything written has actually been played. */
@@ -90,7 +102,7 @@ class StreamingPcmPlayer(private val sampleRate: Int) {
         return AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                    .setUsage(usage)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build()
             )

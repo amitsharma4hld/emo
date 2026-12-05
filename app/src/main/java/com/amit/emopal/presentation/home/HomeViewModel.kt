@@ -124,8 +124,12 @@ class HomeViewModel @Inject constructor(
     private val mimicry: MimicryMapper,
     private val speech: SpeechOutput,
     private val clock: Clock,
-    @ApplicationContext private val context: Context
+    @ApplicationContext private val context: Context,
+    liveMetrics: com.amit.emopal.data.ai.LiveMetricsRecorder
 ) : ViewModel() {
+
+    /** Gemini Live timing numbers for the debug readout (see LiveTimingHud). */
+    val liveHud: StateFlow<com.amit.emopal.data.ai.LiveHud?> = liveMetrics.hud
 
     /** Ephemeral, UI-only state: a toast message and a one-shot animation cue. */
     private val transient = MutableStateFlow(TransientState())

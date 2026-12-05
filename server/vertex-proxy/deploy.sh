@@ -1,21 +1,53 @@
 #!/usr/bin/env bash
 # Deploys server/vertex-proxy to Cloud Run and writes VERTEX_PROXY_KEY / VERTEX_PROXY_URL into
-# local.properties. Re-running rotates the app key (old APKs stop working until rebuilt).
+# local.properties.
+#
+#   bash server/vertex-proxy/deploy.sh             # rotates the app key (rebuild the app after)
+#   KEEP_KEY=1 bash server/vertex-proxy/deploy.sh  # keeps the key already in local.properties
+#
+# Also creates (idempotently) the BigQuery table the fleet telemetry lands in, and lets the
+# proxy's service account write to it.
 set -euo pipefail
 cd "$(dirname "$0")"
 PROPS=../../local.properties
 PROJECT=emopal-dc39f
 REGION=asia-south1
+LIVE_LOCATION=asia-south1
+SA="emo-vertex-ai@$PROJECT.iam.gserviceaccount.com"
+BQ_DATASET=emopal_fleet
+BQ_TABLE=sessions
 
-KEY=$(openssl rand -hex 32)
+if [[ "${KEEP_KEY:-}" == "1" ]]; then
+  KEY=$(grep -E '^VERTEX_PROXY_KEY=' "$PROPS" | head -1 | cut -d= -f2-)
+  [[ ${#KEY} -ge 32 ]] || { echo "KEEP_KEY=1 but no VERTEX_PROXY_KEY in local.properties" >&2; exit 1; }
+else
+  KEY=$(openssl rand -hex 32)
+fi
+
+# Fleet telemetry table. Columns match TELEMETRY_FIELDS in server.js.
+if ! bq --project_id "$PROJECT" show "$PROJECT:$BQ_DATASET" >/dev/null 2>&1; then
+  bq --project_id "$PROJECT" mk --location "$REGION" --dataset "$PROJECT:$BQ_DATASET"
+fi
+if ! bq --project_id "$PROJECT" show "$PROJECT:$BQ_DATASET.$BQ_TABLE" >/dev/null 2>&1; then
+  bq --project_id "$PROJECT" mk --table --time_partitioning_field received_at \
+    "$PROJECT:$BQ_DATASET.$BQ_TABLE" \
+    session_id:STRING,install_id:STRING,engine:STRING,model:STRING,route:STRING,started_at:TIMESTAMP,received_at:TIMESTAMP,duration_s:FLOAT,drive_minutes:FLOAT,turns:INTEGER,input_audio_s:FLOAT,output_audio_s:FLOAT,prompt_tokens:INTEGER,response_tokens:INTEGER,total_tokens:INTEGER,input_audio_tokens:INTEGER,output_audio_tokens:INTEGER,input_text_tokens:INTEGER,output_text_tokens:INTEGER,tool_calls:INTEGER,tool_failures:INTEGER,tool_cancellations:INTEGER,interruptions:INTEGER,false_interruptions:INTEGER,latency_p50_ms:FLOAT,latency_p90_ms:FLOAT,interrupt_p50_ms:FLOAT,reconnects:INTEGER,est_cost_usd:FLOAT,app_version:STRING
+fi
+gcloud projects add-iam-policy-binding "$PROJECT" \
+  --member "serviceAccount:$SA" --role roles/bigquery.dataEditor --condition=None --quiet >/dev/null
+
+# --timeout 3600: a Live WebSocket is one long request; Cloud Run's default 5 min would cut it.
+# --session-affinity keeps a reconnecting client on the same instance where possible.
 gcloud run deploy emo-vertex-proxy \
   --source . \
   --project "$PROJECT" \
   --region "$REGION" \
-  --service-account "emo-vertex-ai@$PROJECT.iam.gserviceaccount.com" \
+  --service-account "$SA" \
   --allow-unauthenticated \
   --memory 256Mi \
-  --set-env-vars "GOOGLE_CLOUD_PROJECT=$PROJECT,VERTEX_LOCATION=global,EMO_APP_KEY=$KEY" \
+  --timeout 3600 \
+  --session-affinity \
+  --set-env-vars "GOOGLE_CLOUD_PROJECT=$PROJECT,VERTEX_LOCATION=global,VERTEX_LIVE_LOCATION=$LIVE_LOCATION,EMO_APP_KEY=$KEY,BQ_DATASET=$BQ_DATASET,BQ_TABLE=$BQ_TABLE" \
   --quiet
 
 URL=$(gcloud run services describe emo-vertex-proxy --project "$PROJECT" --region "$REGION" --format='value(status.url)')

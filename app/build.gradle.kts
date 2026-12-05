@@ -31,6 +31,12 @@ val vertexProxyKey: String = localProperties.getProperty("VERTEX_PROXY_KEY", "")
 // EMO's voice (ElevenLabsSpeech). Blank key = platform TTS only.
 val elevenLabsApiKey: String = localProperties.getProperty("ELEVENLABS_API_KEY", "")
 val elevenLabsVoiceId: String = localProperties.getProperty("ELEVENLABS_VOICE_ID", "")
+// Gemini Live native audio (GeminiLiveConversationEngine). On unless GEMINI_LIVE=false; the
+// text engine is the automatic fallback either way. GEMINI_LIVE_MODEL pins one model id ahead of
+// the built-in chain; GEMINI_LIVE_VOICE picks the prebuilt voice.
+val geminiLiveEnabled: Boolean = localProperties.getProperty("GEMINI_LIVE", "true").trim().lowercase() !in setOf("0", "false", "no", "off")
+val geminiLiveModel: String = localProperties.getProperty("GEMINI_LIVE_MODEL", "").trim()
+val geminiLiveVoice: String = localProperties.getProperty("GEMINI_LIVE_VOICE", "Puck").trim()
 
 android {
     namespace = "com.amit.emopal"
@@ -51,6 +57,9 @@ android {
         buildConfigField("String", "VERTEX_PROXY_KEY", "\"$vertexProxyKey\"")
         buildConfigField("String", "ELEVENLABS_API_KEY", "\"$elevenLabsApiKey\"")
         buildConfigField("String", "ELEVENLABS_VOICE_ID", "\"$elevenLabsVoiceId\"")
+        buildConfigField("boolean", "GEMINI_LIVE", "$geminiLiveEnabled")
+        buildConfigField("String", "GEMINI_LIVE_MODEL", "\"$geminiLiveModel\"")
+        buildConfigField("String", "GEMINI_LIVE_VOICE", "\"$geminiLiveVoice\"")
 
         // sherpa-onnx ships all four ABIs (~120MB uncompressed); every real device we target
         // is arm64, so the other three are pure APK bloat.
@@ -146,7 +155,7 @@ val checkGeminiCallSites by tasks.registering {
     val sources = layout.projectDirectory.dir("src")
     inputs.dir(sources)
     doLast {
-        val forbidden = Regex("""com\.google\.firebase|generativelanguage\.googleapis\.com|aiplatform\.googleapis\.com|:generateContent|:streamGenerateContent""")
+        val forbidden = Regex("""com\.google\.firebase|generativelanguage\.googleapis\.com|aiplatform\.googleapis\.com|:generateContent|:streamGenerateContent|BidiGenerateContent""")
         val offenders = sources.asFileTree.matching { include("**/*.kt", "**/*.java"); exclude("test/**", "androidTest/**") }.files
             .filter { it.name != "GeminiClient.kt" }
             .flatMap { file ->

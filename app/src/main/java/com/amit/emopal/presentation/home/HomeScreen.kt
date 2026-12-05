@@ -121,7 +121,13 @@ fun HomeRoute(
             null -> Unit
         }
     }
-    HomeScreen(state = state, onIntent = viewModel::onIntent, onOpenSettings = onOpenSettings)
+    val liveHud by viewModel.liveHud.collectAsStateWithLifecycle()
+    Box(modifier = Modifier.fillMaxSize()) {
+        HomeScreen(state = state, onIntent = viewModel::onIntent, onOpenSettings = onOpenSettings)
+        if (com.amit.emopal.BuildConfig.DEBUG) {
+            liveHud?.let { LiveTimingHud(it, Modifier.align(Alignment.TopStart)) }
+        }
+    }
 }
 
 @Composable
