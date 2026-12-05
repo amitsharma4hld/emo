@@ -23,6 +23,10 @@
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <!-- "Display over other apps": the one exemption that lets EMO open Maps or music while
+         another app it opened is in front ("ghar le chalo aur Arijit bajao"), and open itself
+         when the car connects. Android blocks those launches otherwise (on-device 2026-12-06). -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <!-- Phone actions (see PetTools: callContact, addCalendarEvent, setAlarm). The runtime ones are
          asked the first time EMO actually needs them, never here at install/launch. SET_ALARM is

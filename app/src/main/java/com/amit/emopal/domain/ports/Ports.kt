@@ -163,6 +163,9 @@ interface NavigationLauncher {
      *  path for [PetCommand.FindNearby] now — see [NearbyPlaceFinder.search] for the spoken-answer
      *  path that's tried first. */
     suspend fun findNearby(query: String): Boolean
+    /** Puts the navigation app back in front if a route was started in the last [withinMs] —
+     *  after music opened on top of it. False if there's no recent route. */
+    fun bringRouteToFront(withinMs: Long): Boolean = false
 }
 
 /**

@@ -124,6 +124,7 @@ class HomeViewModel @Inject constructor(
     private val mimicry: MimicryMapper,
     private val speech: SpeechOutput,
     private val clock: Clock,
+    private val navigation: com.amit.emopal.domain.ports.NavigationLauncher,
     @ApplicationContext private val context: Context,
     liveMetrics: com.amit.emopal.data.ai.LiveMetricsRecorder
 ) : ViewModel() {
@@ -509,12 +510,31 @@ class HomeViewModel @Inject constructor(
         viewModelScope.launch {
             ProcessLifecycleOwner.get().lifecycle.currentStateFlow.collect { state ->
                 if (!state.isAtLeast(Lifecycle.State.STARTED) && session != null) {
-                    Log.d(TAG, "app left the screen — ending the conversation, back to the wake word")
-                    endTalking()
+                    if (clock.now() - lastCommandAt < SELF_LAUNCH_WINDOW_MS) {
+                        // EMO itself opened that app (music, Maps) and may still be mid-request:
+                        // "ghar le chalo aur Arijit bajao" calls playMusic, then navigateTo after
+                        // music already covered the screen (on-device 2026-12-06: Maps never
+                        // opened). Let the turn finish; the engine ends it after media anyway.
+                        val leaving = session
+                        Log.d(TAG, "app left the screen for an app EMO opened — finishing the turn first")
+                        launch {
+                            delay(SELF_LAUNCH_GRACE_MS)
+                            if (session === leaving && !isOnScreen()) {
+                                Log.d(TAG, "app still off screen — ending the conversation, back to the wake word")
+                                endTalking()
+                            }
+                        }
+                    } else {
+                        Log.d(TAG, "app left the screen — ending the conversation, back to the wake word")
+                        endTalking()
+                    }
                 }
             }
         }
     }
+
+    /** When the last tool command ran; an app leaving the screen right after is EMO's own doing. */
+    @Volatile private var lastCommandAt = 0L
 
     private fun isOnScreen(): Boolean =
         ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
@@ -907,11 +927,21 @@ class HomeViewModel @Inject constructor(
                 emoBrain.onFaceSignal(cabin.observe().first().faces.firstOrNull())
             }
             is CompanionEvent.Requested -> {
+                lastCommandAt = clock.now()
                 val result = executeCommand(
                     command = event.command,
                     driving = uiState.value.driving,
                     cabin = cabin.observe().first()
                 )
+                val command = event.command
+                if (result is CommandResult.Done && (command is PetCommand.PlayMusic || command is PetCommand.PlayMyUsual)) {
+                    // "Ghar le chalo aur Arijit bajao": music opens on top of the route. The road
+                    // matters more than the player, so put the map back once the song has started.
+                    viewModelScope.launch {
+                        delay(MUSIC_SETTLE_MS)
+                        navigation.bringRouteToFront(withinMs = ROUTE_RECENT_MS)
+                    }
+                }
                 if (result is CommandResult.Done && result.reaction != null) {
                     transient.value = transient.value.copy(
                         reaction = ReactionEvent(clock.now(), result.reaction)
@@ -1002,6 +1032,10 @@ class HomeViewModel @Inject constructor(
          *  the wake word — long enough to ask the next thing, short enough not to sit there. */
         const val CLOSE_LISTEN_WINDOW_MS = 8_000L
         const val LAUGH_COOLDOWN_MS = 2_500L
+        const val SELF_LAUNCH_WINDOW_MS = 5_000L
+        const val SELF_LAUNCH_GRACE_MS = 10_000L
+        const val MUSIC_SETTLE_MS = 2_500L
+        const val ROUTE_RECENT_MS = 60_000L
         /** Fires on the *second* repeat (third play in a row) — one accidental loop of a short
          *  song shouldn't earn a tease. */
         const val REPEAT_THRESHOLD = 2

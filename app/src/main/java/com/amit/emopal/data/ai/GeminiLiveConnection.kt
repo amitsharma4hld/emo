@@ -121,7 +121,11 @@ class GeminiLiveConnection private constructor(
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                     val detail = response?.let { " (HTTP ${it.code})" }.orEmpty()
-                    ready.completeExceptionally(IllegalStateException("socket failed$detail: ${t.message}", t))
+                    // No HTTP response at all means the network, not the model: retrying another
+                    // model over the same network only adds wait.
+                    val error = if (response == null) LiveNetworkException("socket failed: ${t.message}", t)
+                        else IllegalStateException("socket failed$detail: ${t.message}", t)
+                    ready.completeExceptionally(error)
                     connection.onClosed(-1, t.message.orEmpty(), t)
                 }
             }
@@ -134,12 +138,15 @@ class GeminiLiveConnection private constructor(
             }
             if (!ok) {
                 connection.close("setup timed out")
-                throw IllegalStateException("no setupComplete within ${setupTimeoutMs}ms")
+                throw LiveNetworkException("no setupComplete within ${setupTimeoutMs}ms")
             }
             return connection
         }
     }
 }
+
+/** Setup never got an answer: the network (or the proxy) is down, whichever model is asked. */
+class LiveNetworkException(message: String, cause: Throwable? = null) : java.io.IOException(message, cause)
 
 /** Client → server frames, as plain JSON (camelCase, which both Vertex and the Developer API accept). */
 internal object LiveClientMessages {

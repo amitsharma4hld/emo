@@ -219,6 +219,9 @@ class GeminiClient @Inject constructor(
             } catch (e: Exception) {
                 Log.w(TAG, "$caller: Live setup failed on ${attempt.model} (extras=${attempt.extras}): ${e.message}")
                 lastError = e
+                // On-device 2026-12-06, after a Wi-Fi switch: three 8 s timeouts in a row kept the
+                // driver waiting 24 s for the fallback. A dead network fails every model alike.
+                if (e is LiveNetworkException) break
             }
         }
         throw GeminiLiveUnavailableException("No Live model accepted the session", lastError)
@@ -456,7 +459,7 @@ class GeminiClient @Inject constructor(
             if (pinned.isBlank()) builtIn
             else listOf(LiveAttempt(pinned, extras = false)) + builtIn.filterNot { it.model == pinned }
 
-        const val LIVE_SETUP_TIMEOUT_MS = 8_000L
+        const val LIVE_SETUP_TIMEOUT_MS = 5_000L // setup takes 0.3–0.7 s when healthy
 
         /**
          * Thinking is switched off differently in each Gemini generation:

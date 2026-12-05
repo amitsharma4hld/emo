@@ -28,7 +28,21 @@ class IntentNavigationLauncher @Inject constructor(
         val uri = Uri.parse("google.navigation:q=" + Uri.encode(destination) + "&mode=d")
         return launch(Intent(Intent.ACTION_VIEW, uri)).also {
             Log.d(TAG, "navigateTo(\"$destination\") -> $it")
+            if (it) lastRouteAt = System.currentTimeMillis()
         }
+    }
+
+    @Volatile private var lastRouteAt = 0L
+
+    override fun bringRouteToFront(withinMs: Long): Boolean {
+        if (System.currentTimeMillis() - lastRouteAt > withinMs) return false
+        // The launcher intent resumes Maps' existing task, route and all, rather than restarting it.
+        val intent = context.packageManager.getLaunchIntentForPackage(MAPS_PACKAGE) ?: return false
+        return runCatching {
+            context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            Log.d(TAG, "route brought back in front of the music")
+            true
+        }.onFailure { Log.w(TAG, "couldn't bring Maps to front", it) }.getOrDefault(false)
     }
 
     override suspend fun findNearby(query: String): Boolean {
