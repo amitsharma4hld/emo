@@ -1,3 +1,27 @@
+# EMO: a Hinglish co-driver built on Gemini Live
+
+**Build with Google Gemini, prototype round.** EMO is an Android companion for India's drivers. It
+talks back in Hinglish over the car's Bluetooth, acts on what it hears (Google Maps navigation,
+nearby petrol pumps and dhabas, music, photos), and watches for sleepiness through the front
+camera, telling the driver to pull over in their own language.
+
+- **Install:** [EMO-prototype.apk](https://github.com/amitsharma4hld/emo/releases/tag/prototype-v1) (Android 7.0+)
+- **How it's built:**
+  - Gemini Live (`gemini-3.8-live`) on Vertex AI, through a Cloud Run proxy ([`server/vertex-proxy`](server/vertex-proxy)), so no key sits in the app for Gemini.
+  - Function calling drives Maps, Places, music, the camera and EMO's face.
+  - MediaPipe face landmarks run on the phone for the sleepiness watch and cabin members.
+  - Google Maps Platform (Places, Routes) for nearby search and trip estimates.
+- **Measured, not estimated:** every session's latency, barge-in and token cost is recorded on the
+  phone (Settings › Usage & cost) and checked against the project's Vertex AI bill; see
+  `scripts/live_report.py`.
+- **Code to start with:** `data/ai/GeminiLiveConversationEngine.kt` (the Live session),
+  `data/ai/PetTools.kt` (the tools Gemini can call), `domain/service/DrowsinessAssessor.kt` and
+  `SleepinessCoach.kt` (the sleepiness watch).
+
+The rest of this README describes the original app architecture EMO grew out of.
+
+---
+
 # EmoPal — an EMO-style virtual pet for Android
 
 A desktop-companion pet: a face made of two animated eyes, four needs that drain in real time,
