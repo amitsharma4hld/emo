@@ -201,4 +201,26 @@ class SleepinessWatchTest {
             a.feed(12_500, 13_500, face(pitch = 0f))
         assertEquals(listOf(SleepinessCue.YAWN), yawn.mapNotNull { it.cue })
     }
+
+    @Test
+    fun `the first seconds only learn, so talking to EMO at the start is not sleepiness`() {
+        // Drive 2026-12-06: warnings 7 s in, built from the first frame's head position.
+        val a = DrowsinessAssessor()
+        val start = a.feed(0, 2_000, face(pitch = 20f)) +
+            a.feed(2_000, 4_000, face(pitch = -9f, eyes = 0.3f)) +
+            a.feed(4_000, 8_000, face(pitch = 20f))
+        assertTrue(start.all { it.cue == null && it.level == SleepinessLevel.ALERT })
+    }
+
+    @Test
+    fun `looking down at the phone is not a microsleep, a short look is not a nod`() {
+        val a = DrowsinessAssessor()
+        a.feed(0, 30_000, face(pitch = 18f))
+        // 1.8 s looking down at the screen, lids reading shut.
+        val glance = a.feed(30_000, 31_800, face(pitch = -9f, eyes = 0.1f)) + a.feed(31_800, 33_000, face(pitch = 18f))
+        assertTrue(glance.all { it.cue == null })
+        assertEquals(SleepinessLevel.ALERT, glance.last().level)
+        // Eyes shut while looking at the road still are.
+        assertEquals(1, a.feed(33_000, 35_000, face(pitch = 18f, eyes = 0.1f)).count { it.cue == SleepinessCue.MICROSLEEP })
+    }
 }

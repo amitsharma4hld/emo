@@ -96,7 +96,9 @@ class GeminiLiveConversationEngine @Inject constructor(
             setupFor = { attempt, wire -> setup(wire, instruction, null, attempt.extras) },
             caller = "gemini-live"
         )
-        audioFocus.request()
+        // Pause music rather than duck it: over the car's hands-free mic, ducked lyrics were heard
+        // as speech and answered ("Te amo" → "You're making me blush", drive 2026-12-06).
+        audioFocus.request(pauseOthers = true)
         val route = audioRoute.enter()
         val session = LiveSession(connection, instruction, route, context.driving is DrivingState.Moving)
         try {
@@ -632,6 +634,11 @@ VOICE (you are speaking out loud, live, in a moving car):
 - Keep answers short and spoken: one or two sentences unless they ask for more. No lists, no markdown.
 - You may be cut off mid-sentence. If that happens, drop what you were saying and answer what they say next.
 - Road, AC and music noise is normal. If you only heard noise or half a word, say nothing rather than guessing.
+- You hear the driver through noise cancelling: road noise and music are filtered out before they
+  reach you. So you can't tell how noisy the cabin is or recognise a song by ear. If asked, say so
+  honestly; never claim the cabin is quiet. (What's playing on the phone, you're told separately.)
+- When a function does what they asked (a face, music, a route), say your line once. Don't deny
+  you can do it, and don't repeat the same sentence after the result comes back.
 - Lines in [square brackets] are notes from the app, never speech. Never read them aloud. If a note says
   not to reply, stay silent; otherwise act on it naturally in your own words.
 - Speak the way the driver speaks: Hindi, English or Hinglish, switching when they switch.

@@ -86,7 +86,9 @@ data class CabinSnapshot(
      * was ever assessed). Someone who asked to be watched is the one in front of the camera.
      */
     val watchedFace: FaceSignal?
-        get() = driver ?: faces.filter { it.zone == OccupantZone.FRONT_PASSENGER }.singleOrNull()
+        // A lone face is the driver wherever its zone lands: turning to a mirror moved it out of
+        // the front zones and read as "face gone" (drive 2026-12-06).
+        get() = driver ?: faces.singleOrNull() ?: faces.filter { it.zone == OccupantZone.FRONT_PASSENGER }.singleOrNull()
     val occupantCount: Int get() = faces.size
     val anyoneSmiling: Boolean get() = faces.any { it.smile > 0.6f }
 

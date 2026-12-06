@@ -80,7 +80,9 @@ data class SessionContext(
     /** General preferences worth knowing at the start — see [MemoryStore.recallPreferences]. */
     val remembered: List<String> = emptyList(),
     /** Named places EMO can navigate to without asking for an address — see [PlaceMemory]. */
-    val knownPlaces: List<String> = emptyList()
+    val knownPlaces: List<String> = emptyList(),
+    /** What was playing when the conversation opened ("Title by Artist"), paused while EMO talks. */
+    val musicPlaying: String? = null
 )
 
 sealed interface CompanionEvent {

@@ -4,6 +4,7 @@ import com.amit.emopal.domain.perception.DrivingState
 import com.amit.emopal.domain.ports.ConversationEngine
 import com.amit.emopal.domain.ports.ConversationSession
 import com.amit.emopal.domain.ports.MemoryStore
+import com.amit.emopal.domain.ports.NowPlayingObserver
 import com.amit.emopal.domain.ports.PlaceMemory
 import com.amit.emopal.domain.ports.ProactiveStateStore
 import com.amit.emopal.domain.ports.SessionContext
@@ -29,7 +30,8 @@ class OpenCompanionSessionUseCase @Inject constructor(
     private val places: PlaceMemory,
     private val personaController: PersonaController,
     private val relationship: RelationshipTracker,
-    private val proactiveState: ProactiveStateStore
+    private val proactiveState: ProactiveStateStore,
+    private val nowPlaying: NowPlayingObserver
 ) {
     suspend operator fun invoke(driving: DrivingState, occupantCount: Int): ConversationSession {
         val pet = repository.getPet()
@@ -47,7 +49,10 @@ class OpenCompanionSessionUseCase @Inject constructor(
                 persona = personaController.current(),
                 relationship = relationship.level(),
                 remembered = memory.recallPreferences().map { it.fact },
-                knownPlaces = places.all().map { it.name }
+                knownPlaces = places.all().map { it.name },
+                musicPlaying = runCatching { nowPlaying.current() }.getOrNull()
+                    ?.takeIf { it.isPlaying && !it.title.isNullOrBlank() }
+                    ?.let { t -> listOfNotNull(t.title, t.artist?.takeIf { it.isNotBlank() }).joinToString(" by ") }
             )
         )
     }

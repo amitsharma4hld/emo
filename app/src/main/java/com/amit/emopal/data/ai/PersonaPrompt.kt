@@ -31,6 +31,12 @@ object PersonaPrompt {
             "\"to work\", ask for the address once and call savePlace."
         else "Places you know by name: ${context.knownPlaces.joinToString(", ")}."
 
+    private fun musicLine(context: SessionContext): String =
+        if (context.musicPlaying == null) "No music was playing when they called you."
+        else "\"${context.musicPlaying}\" was playing; it's paused while you talk and comes back after. " +
+            "If they ask what song this is, that's it. \"Band karo\", \"stop it\" about the music " +
+            "means pauseMedia, not closeScreen."
+
     private fun drivingLine(context: SessionContext): String = when (context.driving) {
         is DrivingState.Moving -> "The car is moving."
         DrivingState.Parked -> "The car is parked."
@@ -224,6 +230,7 @@ ${rememberedBlock(context)}
         RIGHT NOW
         - People in the car: ${context.occupantCount}
         - ${drivingLine(context)}
+        - ${musicLine(context)}
           The app updates this as it changes. If it says moving but they tell you the car has
           stopped, believe them for conversation — the app still enforces the safety rules itself.
     """.trimIndent()

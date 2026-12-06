@@ -20,6 +20,10 @@ import javax.inject.Singleton
  * `AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK` + navigation-guidance usage matches what turn-by-turn nav
  * apps do: the car lowers the music instead of pausing it, EMO talks over the top, then it's
  * released and the music comes back up.
+ *
+ * A Live conversation passes `pauseOthers`: the music pauses instead, like a phone call. Ducked
+ * music still reaches the car's hands-free mic and its lyrics were transcribed and answered as
+ * if the driver had said them (drive 2026-12-06). It resumes when focus is abandoned.
  */
 @Singleton
 class AudioFocusController @Inject constructor(
@@ -35,9 +39,11 @@ class AudioFocusController @Inject constructor(
     private var focusRequest: AudioFocusRequest? = null
 
     @Synchronized
-    fun request() {
+    fun request(pauseOthers: Boolean = false) {
         if (focusRequest != null) return
-        val newRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+        val newRequest = AudioFocusRequest.Builder(
+            if (pauseOthers) AudioManager.AUDIOFOCUS_GAIN_TRANSIENT else AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+        )
             .setAudioAttributes(attributes)
             .build()
         audioManager.requestAudioFocus(newRequest)
