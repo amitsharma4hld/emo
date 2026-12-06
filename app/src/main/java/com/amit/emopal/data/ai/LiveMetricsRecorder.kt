@@ -161,7 +161,7 @@ class LiveMetricsRecorder @Inject constructor(
             usage.promptAudioTokens.toLong(),
             usage.promptTextTokens.toLong(),
             usage.responseAudioTokens.toLong(),
-            usage.responseTextTokens.toLong() + usage.thoughtsTokens
+            usage.responseTextTokens.toLong()
         )
 
         /** Writes the session row and sends telemetry. Safe to call twice. */
@@ -189,7 +189,8 @@ class LiveMetricsRecorder @Inject constructor(
                 put("input_audio_tokens", usage.promptAudioTokens)
                 put("output_audio_tokens", usage.responseAudioTokens)
                 put("input_text_tokens", usage.promptTextTokens)
-                put("output_text_tokens", usage.responseTextTokens + usage.thoughtsTokens)
+                // Billed text out only; thinking isn't charged (see LiveCostModel).
+                put("output_text_tokens", usage.responseTextTokens)
                 put("tool_calls", hud.toolCalls)
                 put("tool_failures", hud.toolFailures)
                 put("tool_cancellations", synchronized(lock) { turns.sumOf { it.toolCancellations } })

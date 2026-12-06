@@ -60,8 +60,8 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-/** Shown next to every rupee figure; Gemini bills in dollars. */
-private const val INR_PER_USD = 85.0
+/** Gemini is priced in dollars; Google's own bill converted at ₹92.4 in December 2026. */
+private const val INR_PER_USD = 92.0
 
 private fun rupees(usd: Double): String {
     val r = usd * INR_PER_USD

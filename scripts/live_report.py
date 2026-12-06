@@ -36,6 +36,20 @@ def num(row, key):
         return None
 
 
+# USD per 1M tokens: audio in, text in, audio out, text out. Matches LiveCostModel; confirmed
+# against the project's Vertex AI bill on 2026-12-06.
+PRICES = {"3.8": (3.00, 0.75, 12.00, 4.50), "2.5": (3.00, 0.50, 12.00, 2.00)}
+
+
+def billed_cost(s):
+    """Cost the way Vertex bills it. Text out is reply text only (response minus audio): the
+    model's thinking isn't billed, though rows before 2026-12-06 counted it in est_cost_usd."""
+    p = PRICES["2.5" if "2.5" in s.get("model", "") else "3.8"]
+    ai, ti, ao = (num(s, k) or 0 for k in ("input_audio_tokens", "input_text_tokens", "output_audio_tokens"))
+    to = max(0, (num(s, "response_tokens") or 0) - ao)
+    return (ai * p[0] + ti * p[1] + ao * p[2] + to * p[3]) / 1e6
+
+
 def read_sessions(path):
     """Rows from before 2026-12-06 left out empty latency columns, so later values shifted left.
     Columns up to false_interruptions are always in place; take the cost from second to last."""
@@ -60,7 +74,7 @@ def main():
     ap.add_argument("--conditions", default="")
     ap.add_argument("--talk-minutes", type=float, default=20.0, help="talk time per shift")
     ap.add_argument("--shift-hours", type=float, default=10.0)
-    ap.add_argument("--usd-inr", type=float, default=84.0)
+    ap.add_argument("--usd-inr", type=float, default=92.0, help="Google's bill used ₹92.4 in Dec 2026")
     args = ap.parse_args()
 
     turns_path = os.path.join(args.folder, "live_turns.csv")
@@ -103,7 +117,7 @@ def main():
     lines.append(f"All sessions: reply p50 {fmt(pct(all_lat, 50))}, p90 {fmt(pct(all_lat, 90))}, n={len(all_lat)}")
 
     if sessions:
-        cost = sum(num(s, "est_cost_usd") or 0 for s in sessions)
+        cost = sum(billed_cost(s) for s in sessions)
         minutes = sum((num(s, "duration_s") or 0) for s in sessions) / 60
         talk = sum((num(s, "input_audio_s") or 0) for s in sessions) / 60
         if minutes > 0:
@@ -111,7 +125,7 @@ def main():
             shift = per_session_minute * args.talk_minutes
             lines += [
                 "",
-                "Fleet cost (measured token counts × list prices in LiveCostModel; verify prices):",
+                "Fleet cost (measured token counts × Vertex prices, thinking not billed):",
                 f"- {len(sessions)} sessions, {minutes:.1f} session-minutes, {talk:.1f} mic-minutes, ${cost:.4f} total",
                 f"- ${per_session_minute:.4f} per session-minute",
                 f"- {args.talk_minutes:.0f} talk-minutes per {args.shift_hours:.0f} h shift → "

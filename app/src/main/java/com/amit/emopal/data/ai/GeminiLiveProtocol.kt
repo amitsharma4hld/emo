@@ -114,8 +114,8 @@ data class LiveUsage(
     val promptTextTokens: Int = 0,
     val responseAudioTokens: Int = 0,
     val responseTextTokens: Int = 0,
-    /** Billed as output text: gemini-3.8-live thinks 50–450 tokens a turn and this can't be
-     *  turned down on this project (see LiveSetup). */
+    /** gemini-3.8-live thinks 50–450 tokens a turn (can't be turned down on this project, see
+     *  LiveSetup). Not billed: the Vertex bill for 5–6 Dec 2026 charged reply text only. */
     val thoughtsTokens: Int = 0
 ) {
     operator fun plus(other: LiveUsage) = LiveUsage(

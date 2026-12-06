@@ -74,15 +74,33 @@ class UsageSummaryTest {
     }
 
     @Test
-    fun `early csv rows with missing columns still parse`() {
-        // 26 columns: the three latency columns were left out of this row.
+    fun `early csv rows with missing columns still parse, and thinking isn't billed`() {
+        // 26 columns: the three latency columns were left out of this row. 264 response tokens
+        // = 107 audio + 157 reply text; the 1,997 "text out" also held 1,840 thinking tokens.
         val row = "id-1,inst,gemini-live,gemini-3.8-live,speaker,2026-12-05T17:33:19.123Z,148.0,0.0,4,10.0,5.0," +
-            "44941,2104,47045,1200,107,43741,1997,2,0,0,1,0,0,0.0502,1.0"
-        val s = UsageLog.fromLegacyCsv(row)
+            "44941,264,47045,1200,107,43741,1997,2,0,0,1,0,0,0.0502,1.0"
+        val s = UsageLog.fromCsv(row)
         assertNotNull(s); s!!
-        assertEquals(0.0502, s.costUsd, 1e-9)
-        assertEquals(1997, s.outputTextTokens)
+        assertEquals(157, s.outputTextTokens)
+        // 1,200 × $3 + 43,741 × $0.75 + 107 × $12 + 157 × $4.50, per million.
+        assertEquals(0.03839625, s.costUsd, 1e-9)
         assertEquals(148.0, s.durationS, 1e-9)
-        assertNull(UsageLog.fromLegacyCsv("session_id,install_id,engine"))
+        assertNull(UsageLog.fromCsv("session_id,install_id,engine"))
+    }
+
+    @Test
+    fun `a current row's cost comes from billed tokens`() {
+        val row = kotlinx.serialization.json.buildJsonObject {
+            put("session_id", kotlinx.serialization.json.JsonPrimitive("id-2"))
+            put("started_at", kotlinx.serialization.json.JsonPrimitive("2026-12-06T09:23:09.235Z"))
+            put("model", kotlinx.serialization.json.JsonPrimitive("gemini-3.8-live"))
+            put("response_tokens", kotlinx.serialization.json.JsonPrimitive(2426))
+            put("input_audio_tokens", kotlinx.serialization.json.JsonPrimitive(0))
+            put("output_audio_tokens", kotlinx.serialization.json.JsonPrimitive(1865))
+            put("input_text_tokens", kotlinx.serialization.json.JsonPrimitive(0))
+        }
+        val s = UsageLog.fromRow(row)!!
+        assertEquals(561, s.outputTextTokens)
+        assertEquals((1865 * 12.0 + 561 * 4.5) / 1e6, s.costUsd, 1e-12)
     }
 }

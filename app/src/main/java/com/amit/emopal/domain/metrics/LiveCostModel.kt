@@ -7,6 +7,10 @@ package com.amit.emopal.domain.metrics
  *   cost = Σ turns (prompt audio × p_audio_in + prompt text × p_text_in)
  *        + response audio × p_audio_out + response text × p_text_out
  *
+ * Response text is what `responseTokenCount` holds beyond the audio: the model's thinking
+ * (`thoughtsTokenCount`) isn't billed. Checked against the Vertex bill for 5–6 Dec 2026 (SKU
+ * export): billed text out matched reply text alone, at the same share of usage as audio out.
+ *
  * Maps and Cloud Run are billed separately and aren't in here.
  */
 data class LivePrices(
@@ -17,9 +21,9 @@ data class LivePrices(
 ) {
     companion object {
         /**
-         * `gemini-3.8-live`, USD per 1M tokens, paid tier, as listed on the Gemini API pricing
-         * page (aistudio.google.com/docs/pricing) on 2026-12-05. Vertex list prices weren't
-         * readable that day; check the Vertex AI pricing page before quoting these to a fleet.
+         * `gemini-3.8-live`, USD per 1M tokens. Confirmed against the project's Vertex AI bill
+         * on 2026-12-06: every "Gemini 3.8 Live … Online Predictions" SKU works out to these
+         * prices at the bill's ₹92.4 per dollar.
          */
         val GEMINI_3_8_LIVE = LivePrices(audioInPerM = 3.00, textInPerM = 0.75, audioOutPerM = 12.00, textOutPerM = 4.50)
 

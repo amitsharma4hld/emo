@@ -29,7 +29,7 @@ enum class CostPart(val label: String, val detail: String) {
     CONTEXT("Instructions & memory", "EMO's persona, tools and the conversation so far, re-read every turn (text in)"),
     VOICE_OUT("EMO's voice", "Speech Gemini generates (audio out)"),
     VOICE_IN("Your voice", "What the mic streams while a conversation is open (audio in)"),
-    THINKING("Thinking & transcripts", "Reasoning and text Gemini writes (text out)")
+    TEXT_OUT("Text replies", "Text Gemini writes alongside its voice (text out); its thinking isn't billed")
 }
 
 data class DayCost(val date: LocalDate, val costUsd: Double, val sessions: Int)
@@ -76,7 +76,7 @@ data class UsageSummary(
                 parts[CostPart.VOICE_IN] = parts.getValue(CostPart.VOICE_IN) + s.inputAudioTokens * p.audioInPerM / 1e6
                 parts[CostPart.CONTEXT] = parts.getValue(CostPart.CONTEXT) + s.inputTextTokens * p.textInPerM / 1e6
                 parts[CostPart.VOICE_OUT] = parts.getValue(CostPart.VOICE_OUT) + s.outputAudioTokens * p.audioOutPerM / 1e6
-                parts[CostPart.THINKING] = parts.getValue(CostPart.THINKING) + s.outputTextTokens * p.textOutPerM / 1e6
+                parts[CostPart.TEXT_OUT] = parts.getValue(CostPart.TEXT_OUT) + s.outputTextTokens * p.textOutPerM / 1e6
             }
             val cost = inPeriod.sumOf { it.costUsd }
             val minutes = inPeriod.sumOf { it.durationS } / 60.0
