@@ -1,6 +1,7 @@
 package com.amit.emopal.domain
 
 import com.amit.emopal.domain.model.DriverLanguage
+import com.amit.emopal.domain.perception.CabinSnapshot
 import com.amit.emopal.domain.perception.FaceSignal
 import com.amit.emopal.domain.perception.OccupantZone
 import com.amit.emopal.domain.service.DrowsinessAssessor
@@ -109,9 +110,10 @@ class SleepinessWatchTest {
 
         val b = DrowsinessAssessor()
         b.feed(0, 10_000, face(yaw = -15f))
+        b.feed(10_000, 10_300, face(yaw = 0f)) // starting to turn
         var gone = listOf<SleepinessAssessment>()
-        var t = 10_000L
-        while (t < 14_000) { gone = gone + b.observe(null, t); t += 166 }
+        var t = 10_300L
+        while (t < 14_300) { gone = gone + b.observe(null, t); t += 166 }
         assertEquals(1, gone.count { it.cue == SleepinessCue.LOOK_AWAY })
     }
 
@@ -222,5 +224,22 @@ class SleepinessWatchTest {
         assertEquals(SleepinessLevel.ALERT, glance.last().level)
         // Eyes shut while looking at the road still are.
         assertEquals(1, a.feed(33_000, 35_000, face(pitch = 18f, eyes = 0.1f)).count { it.cue == SleepinessCue.MICROSLEEP })
+    }
+
+    @Test
+    fun `a face the camera drops while facing the road is not a look-away`() {
+        val a = DrowsinessAssessor()
+        a.feed(0, 10_000, face(yaw = 15f))
+        var lost = listOf<SleepinessAssessment>()
+        var t = 10_000L
+        while (t < 25_000) { lost = lost + a.observe(null, t); t += 166 }
+        assertTrue(lost.all { it.cue == null })
+    }
+
+    @Test
+    fun `with several faces and no driver zone, the nearest is watched`() {
+        val near = face(eyes = 0.1f).copy(zone = OccupantZone.REAR, faceHeight = 0.16f)
+        val far = face().copy(zone = OccupantZone.REAR, faceHeight = 0.08f)
+        assertEquals(near, CabinSnapshot(0, listOf(far, near)).watchedFace)
     }
 }

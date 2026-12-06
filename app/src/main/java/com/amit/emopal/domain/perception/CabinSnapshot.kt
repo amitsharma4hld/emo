@@ -30,7 +30,9 @@ data class FaceSignal(
     val jawOpen: Float = 0f,
     val headYawDegrees: Float,
     val headPitchDegrees: Float,
-    val timestamp: Long
+    val timestamp: Long,
+    /** Share of the frame's height the face takes up: bigger is nearer the camera. */
+    val faceHeight: Float = 0f
 ) {
     /**
      * A dash-mounted phone sits to the driver's left (RHD) or right (LHD), so "looking at the road"
@@ -88,7 +90,10 @@ data class CabinSnapshot(
     val watchedFace: FaceSignal?
         // A lone face is the driver wherever its zone lands: turning to a mirror moved it out of
         // the front zones and read as "face gone" (drive 2026-12-06).
+        // Several faces and none in the driver zone (drive 2026-12-06: the driver read as REAR on a
+        // far mount, plus a stray second face): the nearest one is the one at the wheel.
         get() = driver ?: faces.singleOrNull() ?: faces.filter { it.zone == OccupantZone.FRONT_PASSENGER }.singleOrNull()
+            ?: faces.maxByOrNull { it.faceHeight }
     val occupantCount: Int get() = faces.size
     val anyoneSmiling: Boolean get() = faces.any { it.smile > 0.6f }
 

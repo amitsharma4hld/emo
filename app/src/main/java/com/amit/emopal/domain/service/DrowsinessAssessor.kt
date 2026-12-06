@@ -35,7 +35,7 @@ data class SleepinessAssessment(
  * - **Nods / head drop:** head 18° or more off where it normally sits (down, or fallen back),
  *   either a quick dip (under 1.2 s) that comes back or held for 2 s.
  * - **Looking away:** head turned 25° or more from where it normally points, or the face gone
- *   from view, for 2.5 s: the neck turned, eyes off the road.
+ *   from view after starting to turn, for 2.5 s: the neck turned, eyes off the road.
  *
  * "Shut", "normal pitch" and "normal yaw" are learned per person and per mount from the frames
  * where they look alert: on-device 2026-12-06 one driver's closed eyes still read 0.21 open,
@@ -67,6 +67,8 @@ class DrowsinessAssessor {
     private var offRoadSince: Long? = null
     private var lookAwayCounted = false
     private var lastFaceAt: Long? = null
+    /** Whether the last face seen was already turning away: then losing it means they turned. */
+    private var lastFaceTurning = false
     /** Where this driver's head normally sits and points on this mount, learned while they're alert. */
     private var baselinePitch: Float? = null
     private var baselineYaw: Float? = null
@@ -87,6 +89,7 @@ class DrowsinessAssessor {
             cue = trackFaceGone(now)
         } else {
             lastFaceAt = now
+            lastFaceTurning = baselineYaw?.let { kotlin.math.abs(driver.headYawDegrees - it) >= LOOK_AWAY_DEGREES / 2 } == true
             if (driver.eyesOpen > 0.5f) baselineEyes += (driver.eyesOpen - baselineEyes) * BASELINE_RATE
             // Head well down: the lids look closed because they're looking at the phone or dash.
             val headDown = baselinePitch?.let { kotlin.math.abs(driver.headPitchDegrees - it) >= NOD_DEGREES } == true
@@ -191,6 +194,9 @@ class DrowsinessAssessor {
     private fun trackFaceGone(now: Long): SleepinessCue? {
         if (!yawSettled) return null
         val seen = lastFaceAt ?: return null
+        // Lost while facing the road: the camera dropped them (glare, angle), not a turned head.
+        // Drive 2026-12-06: 0 faces for 10–15 s at a time gave three "eyes on the road".
+        if (!lastFaceTurning) { offRoadSince = null; return null }
         if (now - seen > FACE_GONE_FORGET_MS) { lastFaceAt = null; offRoadSince = null; return null }
         return lookedAway(now)
     }

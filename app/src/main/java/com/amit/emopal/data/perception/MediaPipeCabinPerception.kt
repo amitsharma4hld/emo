@@ -368,6 +368,7 @@ class MediaPipeCabinPerception @Inject constructor(
                 jawOpen = scores["jawOpen"] ?: 0f,
                 headYawDegrees = yawFrom(result, index),
                 headPitchDegrees = pitchFrom(result, index),
+                faceHeight = faceHeight,
                 timestamp = now
             )
         }
