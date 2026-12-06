@@ -134,6 +134,14 @@ object PetTools {
         parameters = mapOf("minutes" to Schema.integer("How long to watch for, in minutes (5, 10, 15…)"))
     )
 
+    private val currentSpeed = FunctionDeclaration(
+        name = "currentSpeed",
+        description = "The car's speed right now, from the phone's GPS. Call this whenever they " +
+            "ask how fast they're going (\"abhi raftaar kitni hai?\", \"what's our speed?\", " +
+            "\"kitni speed pe chal rahe hain?\"). Never guess or say you can't measure it.",
+        parameters = emptyMap()
+    )
+
     private val stopWatching = FunctionDeclaration(
         name = "stopWatching",
         description = "Stop the sleepiness watching and turn the camera off. Call this when the " +
@@ -417,7 +425,7 @@ object PetTools {
     val tool: Tool = Tool.functionDeclarations(
         listOf(
             playMusic, playVideo, pauseMedia, nextTrack, playMyUsual, dislikeCurrentSong,
-            takePhoto, showPhoto, recordClip, describeCabin, express, muteMe, watchMe, stopWatching, playWithMe,
+            takePhoto, showPhoto, recordClip, describeCabin, express, muteMe, watchMe, stopWatching, currentSpeed, playWithMe,
             identifySelf, rememberFact, reportMood, nameThisCar,
             startGame, recordRound, endGame, setDriveMode, rememberPreference, forget,
             navigateTo, findNearby, estimateTrip, showMap, webSearch, closeScreen, savePlace, setReminder,
@@ -445,6 +453,7 @@ object PetTools {
             "muteMe" -> PetCommand.Mute((int("minutes") ?: 15).coerceIn(1, 480))
             "watchMe" -> PetCommand.WatchMe((int("minutes") ?: 15).coerceIn(1, 60))
             "stopWatching" -> PetCommand.StopWatching
+            "currentSpeed" -> PetCommand.CurrentSpeed
             "playWithMe" -> PetCommand.PlayWithMe((int("minutes") ?: 10).coerceIn(1, 30))
             "identifySelf" -> str("name")?.let { PetCommand.IdentifySelf(it) }
             "rememberFact" -> {

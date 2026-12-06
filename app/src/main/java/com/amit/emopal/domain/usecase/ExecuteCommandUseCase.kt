@@ -228,6 +228,8 @@ class ExecuteCommandUseCase @Inject constructor(
                 )
             }
 
+            PetCommand.CurrentSpeed -> CommandResult.Done(speedReport(driving))
+
             PetCommand.StopWatching -> {
                 if (watchController.isWatching()) {
                     watchController.stop()
@@ -506,6 +508,13 @@ class ExecuteCommandUseCase @Inject constructor(
     private fun TripEstimate.spokenTime(): String =
         if (durationMinutes < 60) "$durationMinutes minutes"
         else "${durationMinutes / 60}h ${durationMinutes % 60}m"
+
+    private fun speedReport(driving: DrivingState): String = when (driving) {
+        is DrivingState.Moving -> "About ${kotlin.math.round(driving.speedKmh).toInt()} km/h right now, by GPS. " +
+            "Say the number in their language; add a light word only if it's well over 100."
+        DrivingState.Parked -> "The car is standing still (0 km/h by GPS)."
+        DrivingState.Unknown -> "GPS hasn't got a speed reading yet. Say so; it'll have one in a few seconds."
+    }
 
     /** What EMO says instead of a card it was asked for but won't show — the model gets the
      *  reason so it can say it in its own words. */

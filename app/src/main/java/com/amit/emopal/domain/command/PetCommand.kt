@@ -43,6 +43,8 @@ sealed interface PetCommand {
     /** "Keep an eye on me" — turns on drowsiness/attention monitoring for a while; opt-in only. */
     data class WatchMe(val minutes: Int) : PetCommand
     data object StopWatching : PetCommand
+    /** "Abhi raftaar kitni hai?" — the GPS speed the app already tracks. */
+    data object CurrentSpeed : PetCommand
     /** A back-seat passenger wants to play face games while the car is moving — see
      *  [com.amit.emopal.domain.service.PassengerPlayController] and
      *  [com.amit.emopal.domain.service.DriveModePolicy.eligibleFace]. The one command allowed to
