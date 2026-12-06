@@ -32,8 +32,26 @@ def num(row, key):
     v = row.get(key, "")
     try:
         return float(v)
-    except ValueError:
+    except (TypeError, ValueError):
         return None
+
+
+def read_sessions(path):
+    """Rows from before 2026-12-06 left out empty latency columns, so later values shifted left.
+    Columns up to false_interruptions are always in place; take the cost from second to last."""
+    with open(path, newline="") as f:
+        rows = list(csv.reader(f))
+    if not rows:
+        return []
+    header, out = rows[0], []
+    for r in rows[1:]:
+        if len(r) == len(header):
+            out.append(dict(zip(header, r)))
+        elif len(r) >= 26:
+            d = dict(zip(header[:23], r[:23]))
+            d["est_cost_usd"] = r[-2]
+            out.append(d)
+    return out
 
 
 def main():
@@ -54,8 +72,7 @@ def main():
         turns = list(csv.DictReader(f))
     sessions = []
     if os.path.exists(sessions_path):
-        with open(sessions_path, newline="") as f:
-            sessions = list(csv.DictReader(f))
+        sessions = read_sessions(sessions_path)
 
     order = OrderedDict()
     for t in sorted(turns, key=lambda r: r["started_at"]):
