@@ -145,6 +145,8 @@ fun CabinMembersScreen(
 
 @Composable
 private fun MemberRow(member: CabinMember, onRename: () -> Unit, onAddSamples: () -> Unit, onDelete: () -> Unit) {
+    // Name and details get the full width; the actions sit underneath. With all three buttons
+    // on the same row the name column was squeezed to a letter or two per line.
     Row(
         modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -152,17 +154,20 @@ private fun MemberRow(member: CabinMember, onRename: () -> Unit, onAddSamples: (
         MemberThumbnail(member.thumbnailPath)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(member.name, style = MaterialTheme.typography.bodyLarge)
+            Text(member.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
             Text(
                 listOfNotNull(member.relationship, "${member.sampleCount} photo${if (member.sampleCount == 1) "" else "s"}")
                     .joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
             )
+            Row {
+                TextButton(onClick = onAddSamples) { Text("Add photo") }
+                TextButton(onClick = onRename) { Text("Rename") }
+                TextButton(onClick = onDelete) { Text("Forget") }
+            }
         }
-        TextButton(onClick = onAddSamples) { Text("Add photo") }
-        TextButton(onClick = onRename) { Text("Rename") }
-        TextButton(onClick = onDelete) { Text("Forget") }
     }
 }
 
