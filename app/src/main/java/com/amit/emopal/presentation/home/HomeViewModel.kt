@@ -998,33 +998,30 @@ class HomeViewModel @Inject constructor(
             }
             is CompanionEvent.Requested -> {
                 lastCommandAt = clock.now()
+                if (event.command is PetCommand.TakePhoto) {
+                    // EMO only speaks once the tool answers, and the capture (3-2-1 countdown,
+                    // shutter) takes ~3.5 s: "say cheese" came after the photo (2026-12-06). Answer
+                    // now, take it in the background, and only speak again if it failed.
+                    event.respond(
+                        "The 3-2-1 countdown has started; the photo is taken in about three seconds. " +
+                            "Say one short line now, like \"Say cheese!\" Don't say it's done yet."
+                    )
+                    val driving = uiState.value.driving
+                    viewModelScope.launch {
+                        val result = executeCommand(command = event.command, driving = driving, cabin = cabin.observe().first())
+                        applyCommandResult(event.command, result)
+                        if (result is CommandResult.Failed) {
+                            session?.sendText("[the photo didn't get taken: ${result.speakBack} Say so in one short line.]")
+                        }
+                    }
+                    return
+                }
                 val result = executeCommand(
                     command = event.command,
                     driving = uiState.value.driving,
                     cabin = cabin.observe().first()
                 )
-                val command = event.command
-                if (result is CommandResult.Done && (command is PetCommand.PlayMusic || command is PetCommand.PlayMyUsual)) {
-                    // "Ghar le chalo aur Arijit bajao": music opens on top of the route. The road
-                    // matters more than the player, so put the map back once the song has started.
-                    viewModelScope.launch {
-                        delay(MUSIC_SETTLE_MS)
-                        navigation.bringRouteToFront(withinMs = ROUTE_RECENT_MS)
-                    }
-                }
-                if (result is CommandResult.Done && result.reaction != null) {
-                    transient.value = transient.value.copy(
-                        reaction = ReactionEvent(clock.now(), result.reaction)
-                    )
-                }
-                if (result is CommandResult.Done && result.systemSettingsRequest != null) {
-                    transient.value = transient.value.copy(
-                        systemSettingsRequest = result.systemSettingsRequest
-                    )
-                }
-                if (result is CommandResult.Done && (result.card != null || result.closeCard)) {
-                    transient.value = transient.value.copy(screenCard = result.card)
-                }
+                applyCommandResult(event.command, result)
                 event.respond(
                     when (result) {
                         is CommandResult.Done -> result.speakBack
@@ -1037,6 +1034,31 @@ class HomeViewModel @Inject constructor(
                 endTalking(message = "Session ended — say \"Hey EMO\" to reconnect.")
             CompanionEvent.Idle -> Unit
             CompanionEvent.Dismissed -> endTalking()
+        }
+    }
+
+    /** What a finished command changes on screen: reaction, card, settings prompt, route back up. */
+    private fun applyCommandResult(command: PetCommand, result: CommandResult) {
+        if (result is CommandResult.Done && (command is PetCommand.PlayMusic || command is PetCommand.PlayMyUsual)) {
+            // "Ghar le chalo aur Arijit bajao": music opens on top of the route. The road
+            // matters more than the player, so put the map back once the song has started.
+            viewModelScope.launch {
+                delay(MUSIC_SETTLE_MS)
+                navigation.bringRouteToFront(withinMs = ROUTE_RECENT_MS)
+            }
+        }
+        if (result is CommandResult.Done && result.reaction != null) {
+            transient.value = transient.value.copy(
+                reaction = ReactionEvent(clock.now(), result.reaction)
+            )
+        }
+        if (result is CommandResult.Done && result.systemSettingsRequest != null) {
+            transient.value = transient.value.copy(
+                systemSettingsRequest = result.systemSettingsRequest
+            )
+        }
+        if (result is CommandResult.Done && (result.card != null || result.closeCard)) {
+            transient.value = transient.value.copy(screenCard = result.card)
         }
     }
 

@@ -232,6 +232,8 @@ ${rememberedBlock(context)}
         - ${drivingLine(context)}
         - ${musicLine(context)}
           The app updates this as it changes. If it says moving but they tell you the car has
-          stopped, believe them for conversation — the app still enforces the safety rules itself.
+          stopped, believe them for conversation, but the app still enforces the safety rules by
+          GPS speed: never tell them something is on screen or done unless a function call just
+          came back saying so. Call it again and go by what it says.
     """.trimIndent()
 }

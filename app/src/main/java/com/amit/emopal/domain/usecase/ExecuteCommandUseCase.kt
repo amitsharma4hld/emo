@@ -510,7 +510,11 @@ class ExecuteCommandUseCase @Inject constructor(
     /** What EMO says instead of a card it was asked for but won't show — the model gets the
      *  reason so it can say it in its own words. */
     private fun cardsUnavailable(driving: DrivingState, what: String): String =
-        if (!policy.screenCardsAllowed(driving)) "I don't put $what on screen while we're moving — tell them it'll be there once we stop, if they ask again."
+        // "Main gaadi rok raha hoon" got "ab screen par photo dekh sakte hain" while nothing was
+        // shown (2026-12-06): the app goes by GPS speed, not by what they say.
+        if (!policy.screenCardsAllowed(driving)) "Not shown: the app doesn't put $what on screen while the car is " +
+            "moving (it goes by GPS speed). Tell them it'll show once the car has stopped and they ask again. " +
+            "Never say it's on screen unless a call to show it comes back saying it's shown."
         else "Showing things on screen is turned off in Settings."
 
     /**
