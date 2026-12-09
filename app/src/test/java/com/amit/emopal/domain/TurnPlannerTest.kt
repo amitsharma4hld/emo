@@ -44,4 +44,23 @@ class TurnPlannerTest {
         val today = fresh.copy(turns = 3, liveTurns = 2)
         assertEquals(TurnRoute.Lite(FillerCategory.GENERIC), route("आज मेरा दिन बहुत खराब निकला।", Plan.PLUS, today))
     }
+
+    private val cappedFree = fresh.copy(turns = PlanDefaults.of(Plan.FREE).dailyTurns)
+
+    @Test
+    fun `capped, sleepy speech the shortcut guards refuse still starts the watch`() {
+        val watch = TurnRoute.Shortcut(PetCommand.WatchMe(15))
+        assertEquals(watch, route("neend aa rahi hai aur chai peeni hai", Plan.FREE, cappedFree))
+        assertEquals(watch, route("nahi nahi, neend aa rahi", Plan.FREE, cappedFree))
+        assertEquals(
+            watch,
+            route("yaar bahut der se chala raha hoon, ab sach mein mujhe neend aa rahi hai bhai", Plan.FREE, cappedFree)
+        )
+    }
+
+    @Test
+    fun `capped, a direct denial of sleep is not a watch`() {
+        assertEquals(TurnRoute.Capped, route("अब मुझे नींद नहीं आ रही है", Plan.FREE, cappedFree))
+        assertEquals(TurnRoute.Capped, route("I'm not sleepy at all, tell me a story and a joke", Plan.FREE, cappedFree))
+    }
 }

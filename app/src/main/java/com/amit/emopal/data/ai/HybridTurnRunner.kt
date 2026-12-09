@@ -46,7 +46,9 @@ import kotlinx.serialization.json.JsonPrimitive
  * the Lite path. App notes (`[...]` lines from the app) are EMO's own initiative and are recorded
  * as shortcut turns (their spend counts, the driver's daily turns don't): an ordinary note goes to
  * flash-lite only, with no filler, and is skipped at the cap; an urgent one (a safety warning) is
- * exempt from the cap and may use Live.
+ * exempt from the cap and may use Live, and is still recorded SHORTCUT even when Live says it
+ * (so it adds to the month's spend, never to the day's turns or Live turns). A non-urgent safety
+ * note (one with a fixed line) is never skipped: past the cap the reader says its line.
  *
  * Barge-in ([stopAll]): whatever was cut off is not added to the other model's history. The
  * persona's own transcript may include words that were never heard, and the lite chat rolls back.
@@ -128,14 +130,16 @@ class HybridTurnRunner(
 
     /**
      * One turn. [urgent]: a safety note from the app (`sendUrgent`); it is exempt from the cap
-     * and may use Live. Other app notes (`[...]`) never use Live and are skipped at the cap.
+     * and may use Live. Other app notes (`[...]`) never use Live and are skipped at the cap,
+     * unless they carry a [safetyLine] (a sleepiness check-in): that one is said past the cap too,
+     * and stands in for flash-lite's reply if flash-lite can't give one.
      */
-    suspend fun run(text: String, urgent: Boolean = false) {
+    suspend fun run(text: String, urgent: Boolean = false, safetyLine: String? = null) {
         cut = false
         startedMedia = false
         webAnswer = false
         synchronized(executed) { executed.clear() }
-        val appNote = urgent || text.trimStart().startsWith("[")
+        val appNote = urgent || safetyLine != null || text.trimStart().startsWith("[")
         if (!appNote) {
             lastSpokenText = text
             lastDetectedLanguage = recognizerLanguage()
@@ -155,10 +159,11 @@ class HybridTurnRunner(
         }
         if (appNote) {
             if (!LiveBudget.turnAllowed(limits, usage)) {
+                if (safetyLine != null) return safetyAtCap(safetyLine)
                 Log.d(TAG, "capped: skipping app note ${text.take(60)}")
                 return
             }
-            lite(text, takeAmbient(text), category = null, language, charged = false)
+            lite(text, takeAmbient(text), category = null, language, charged = false, safetyLine = safetyLine)
             return
         }
         when (val route = planner.route(text, limits, usage, spent, date, knownPlaces)) {
@@ -200,6 +205,15 @@ class HybridTurnRunner(
         }
     }
 
+    /** Safety past the cap: no model writes it, the reader says the fixed line. Never a daily turn. */
+    private suspend fun safetyAtCap(line: String) {
+        stats.shortcut()
+        onSaid(line)
+        val costs = speakReply(line)
+        ledger.record(TurnEngine.SHORTCUT, costs)
+        stats.add(costs)
+    }
+
     private suspend fun capped(language: DriverLanguage) {
         stats.capped()
         val clip = clips.capReached(language)
@@ -208,7 +222,8 @@ class HybridTurnRunner(
 
     /**
      * [category] null: no filler (app notes). [charged] false: recorded as a shortcut turn.
-     * [earlier]: what a failed persona attempt at this turn already cost.
+     * [earlier]: what a failed persona attempt at this turn already cost. [safetyLine]: said in
+     * place of an apology (or silence) when flash-lite gives no reply to a safety note.
      */
     private suspend fun lite(
         userText: String,
@@ -216,7 +231,8 @@ class HybridTurnRunner(
         category: FillerCategory?,
         language: DriverLanguage,
         charged: Boolean,
-        earlier: List<TurnCost> = emptyList()
+        earlier: List<TurnCost> = emptyList(),
+        safetyLine: String? = null
     ): Unit = coroutineScope {
         Log.d(TAG, "lite turn: ${userText.take(40)}")
         stats.lite()
@@ -225,7 +241,8 @@ class HybridTurnRunner(
         val costs = earlier.toMutableList()
         val checkpoint = chat.checkpoint()
         try {
-            val outcome = askChat(prompt, costs, apologise = !prompt.trimStart().startsWith("["))
+            val asked = askChat(prompt, costs, apologise = !prompt.trimStart().startsWith("["))
+            val outcome = if (asked.reply == null && safetyLine != null) ChatOutcome(reply = safetyLine) else asked
             filler?.join()
             outcome.apology?.let { speech.say(it) }
             outcome.reply?.let { reply ->

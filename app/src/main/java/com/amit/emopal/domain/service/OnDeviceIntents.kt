@@ -30,6 +30,8 @@ object OnDeviceIntents {
 
     private const val MAX_SHORTCUT_WORDS = 10
     private const val NEGATION_WINDOW = 3
+    /** How close a negation must sit to the sleep word to deny it, for [sleepyAtCap]. */
+    private const val DIRECT_NEGATION_WINDOW = 2
 
     private val conjunctions = setOf("और", "aur", "and", "phir", "फिर")
     private val negations = setOf("नहीं", "नही", "nahi", "nahin", "not", "no", "dont", "don", "never", "मत", "mat")
@@ -140,6 +142,31 @@ object OnDeviceIntents {
         return navigateShortcut(words, knownPlaces)
     }
 
+    /**
+     * Sleepiness without the shortcut guards: any length, conjunctions allowed, only a negation of
+     * the sleep word itself counts ("neend nahi aa rahi", "not sleepy"), not one elsewhere in the
+     * sentence ("nahi nahi, neend aa rahi"). For past the daily cap, where a miss means the cap
+     * clip instead of the watch: there, starting a watch wrongly is the cheaper mistake.
+     */
+    fun sleepyAtCap(text: String): PetCommand? {
+        val words = normalise(text)
+        val hasVerb = words.any { it in sleepVerbs }
+        val sleepy = words.indices.any { i ->
+            val w = words[i]
+            when {
+                // Hindi puts the negation after the noun: "neend (bilkul) nahi aa rahi".
+                w in sleepNouns && hasVerb -> !negatedWithin(words, i + 1..i + DIRECT_NEGATION_WINDOW)
+                // English before the adjective: "not (very) sleepy".
+                w in sleepyWords -> !negatedWithin(words, i - DIRECT_NEGATION_WINDOW until i)
+                else -> false
+            }
+        } || sleepyPhrases.any { p ->
+            val at = words.indexOfPhrase(p)
+            at >= 0 && !negatedWithin(words, at + 1..at + p.size + 1)
+        }
+        return if (sleepy) PetCommand.WatchMe(WATCH_MINUTES) else null
+    }
+
     fun classify(text: String): TurnKind {
         val words = normalise(text)
         val category = when {
@@ -173,6 +200,9 @@ object OnDeviceIntents {
         val to = minOf(words.lastIndex, anchor + NEGATION_WINDOW)
         return (from..to).any { words[it] in negations }
     }
+
+    private fun negatedWithin(words: List<String>, range: IntRange): Boolean =
+        range.any { it in words.indices && words[it] in negations }
 
     private fun isSpeedQuestion(words: List<String>) =
         words.any { it in speedWords } &&

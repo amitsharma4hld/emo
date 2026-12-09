@@ -138,7 +138,7 @@ class HybridConversationEngine @Inject constructor(
 
         private val turns = TurnSequencer(
             scope = scope,
-            turn = { text, urgent -> turn(text, urgent) },
+            turn = { text, urgent, safetyLine -> turn(text, urgent, safetyLine) },
             fold = { text ->
                 Log.d(TAG, "turn in progress, folding into context: $text")
                 runner.addContext(text)
@@ -230,14 +230,17 @@ class HybridConversationEngine @Inject constructor(
         /** Cuts off whatever EMO is saying and says the warning now (exempt from the daily cap). */
         override suspend fun sendUrgent(text: String) = turns.sendUrgent(text)
 
+        /** Said even past the daily cap (its fixed line, if no model may answer); queued, never folded. */
+        override suspend fun sendSafety(hint: String, line: String) = turns.sendSafety(hint, line)
+
         override suspend fun interrupt() = turns.interrupt()
 
         /** Mic off for the whole turn, back on only once it's fully done, success or failure. */
-        private suspend fun turn(text: String, urgent: Boolean) {
+        private suspend fun turn(text: String, urgent: Boolean, safetyLine: String?) {
             stt.pause()
             var handBack = false
             try {
-                runner.run(text, urgent)
+                runner.run(text, urgent, safetyLine)
                 handBack = runner.startedMedia
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e

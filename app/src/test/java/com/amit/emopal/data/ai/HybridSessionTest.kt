@@ -462,4 +462,27 @@ class HybridSessionTest {
         assertEquals(TurnPricing.textInr("gemini-3.8-flash", 100, 80, 5), lite.inr, 1e-12)
         assertTrue(lite.inr > TurnPricing.liteInr(100, 80, 5))
     }
+
+    // ── Final review: safety ──
+
+    @Test
+    fun `at the cap a non-urgent sleepiness warning is still spoken, at no daily turn`() = test {
+        val line = "Aapko neend aa rahi hai. Agli safe jagah par gaadi rok lijiye."
+        val r = runner(cappedFree())
+        r.run("[camera, sleepiness watch: the driver is getting sleepy]", safetyLine = line)
+
+        assertTrue(chatRequests.isEmpty())
+        assertEquals(listOf(line), reader.said)
+        assertEquals(TurnEngine.SHORTCUT, ledger.records.single().first)
+    }
+
+    @Test
+    fun `a sleepiness warning flash-lite can't answer is said from its fixed line`() = test {
+        val line = "Bit of a yawn there. Let some fresh air in."
+        liteAnswer = { throw GeminiTimeoutException("slow") }
+        runner(Plan.PRO).run("[camera, sleepiness watch: a little tired]", safetyLine = line)
+
+        assertEquals(listOf(line), reader.said)
+        assertTrue(speech.said.isEmpty())
+    }
 }

@@ -62,6 +62,12 @@ interface ConversationSession {
     /** Like [sendText], but for a safety warning: cuts off whatever EMO is saying and goes now,
      *  instead of waiting for the current sentence to end. */
     suspend fun sendUrgent(text: String) = sendText(text)
+    /**
+     * A non-urgent safety note (sleepiness check-in, eyes on the road): [hint] asks the model to
+     * say it; [line] is the fixed sentence to say instead when no model may or can (e.g. past the
+     * daily cap). Safety never counts against the cap and is never skipped.
+     */
+    suspend fun sendSafety(hint: String, line: String) = sendText(hint)
     /** Ambient context the model should know without the user saying it. */
     suspend fun updateContext(summary: String)
     /** Drop whatever EMO is answering right now — mid-thought or mid-sentence — and go straight

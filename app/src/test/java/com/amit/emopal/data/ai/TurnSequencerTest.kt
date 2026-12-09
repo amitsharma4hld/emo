@@ -19,7 +19,7 @@ class TurnSequencerTest {
         val log = mutableListOf<String>()
         val turns = TurnSequencer(
             scope = backgroundScope,
-            turn = { text, urgent ->
+            turn = { text, urgent, _ ->
                 if (urgent) {
                     log += "urgent:$text"
                 } else {
@@ -58,7 +58,7 @@ class TurnSequencerTest {
         val log = mutableListOf<String>()
         val turns = TurnSequencer(
             scope = backgroundScope,
-            turn = { text, _ -> log += "start:$text"; said.await(); log += "done:$text" },
+            turn = { text, _, _ -> log += "start:$text"; said.await(); log += "done:$text" },
             fold = {},
             stopVoices = {},
             onInterrupted = {}
@@ -81,7 +81,7 @@ class TurnSequencerTest {
         val scope = CoroutineScope(backgroundScope.coroutineContext + UnconfinedTestDispatcher(testScheduler))
         turns = TurnSequencer(
             scope = scope,
-            turn = { text, urgent ->
+            turn = { text, urgent, _ ->
                 log += if (urgent) "urgent:$text" else "turn:$text"
                 if (text == "first") {
                     try {
@@ -106,7 +106,7 @@ class TurnSequencerTest {
         val log = mutableListOf<String>()
         val turns = TurnSequencer(
             scope = backgroundScope,
-            turn = { text, _ -> log += "turn:$text"; if (text == "first") awaitCancellation() },
+            turn = { text, _, _ -> log += "turn:$text"; if (text == "first") awaitCancellation() },
             fold = { log += "folded:$it" },
             stopVoices = {},
             onInterrupted = {}
@@ -118,5 +118,29 @@ class TurnSequencerTest {
         turns.interrupt()
         turns.send("[entered Jaipur]")
         assertEquals("turn:[entered Jaipur]", log.last())
+    }
+
+    @Test
+    fun `a safety note during a turn is queued and said next, never folded`() = runTest {
+        val log = mutableListOf<String>()
+        val release = CompletableDeferred<Unit>()
+        val turns = TurnSequencer(
+            scope = backgroundScope,
+            turn = { text, _, safetyLine ->
+                log += "turn:$text|$safetyLine"
+                if (text == "first") release.await()
+            },
+            fold = { log += "folded:$it" },
+            stopVoices = {},
+            onInterrupted = {}
+        )
+        launch { turns.run("first") }
+        runCurrent()
+        launch { turns.sendSafety("[sleepy]", "Gaadi rokiye.") }
+        runCurrent()
+        assertEquals(listOf("turn:first|null"), log)
+        release.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("turn:first|null", "turn:[sleepy]|Gaadi rokiye."), log)
     }
 }

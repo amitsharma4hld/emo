@@ -40,7 +40,11 @@ class TurnPlanner @Inject constructor() {
         knownPlaces: List<String>
     ): TurnRoute {
         OnDeviceIntents.shortcut(text, knownPlaces)?.let { return TurnRoute.Shortcut(it) }
-        if (!LiveBudget.turnAllowed(limits, today)) return TurnRoute.Capped
+        if (!LiveBudget.turnAllowed(limits, today)) {
+            // Sleepy speech the shortcut guards turned down (long, "aur ...") still starts the watch.
+            OnDeviceIntents.sleepyAtCap(text)?.let { return TurnRoute.Shortcut(it) }
+            return TurnRoute.Capped
+        }
         return when (val kind = OnDeviceIntents.classify(text)) {
             is TurnKind.Command -> TurnRoute.Lite(kind.category)
             TurnKind.Chat ->

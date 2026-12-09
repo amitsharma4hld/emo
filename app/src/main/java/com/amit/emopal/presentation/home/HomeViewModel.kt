@@ -843,7 +843,8 @@ class HomeViewModel @Inject constructor(
                 // EMO's own voice, in whatever language they speak. If an urgent one isn't being
                 // said within a few seconds (EMO mid-sentence, network stalled), the phone says it.
                 val sentAt = clock.now()
-                if (prompt.urgent) open.sendUrgent("[${prompt.modelHint}]") else open.sendText("[${prompt.modelHint}]")
+                // Safety notes are never skipped (not even past the daily cap): the line is the fallback.
+                if (prompt.urgent) open.sendUrgent("[${prompt.modelHint}]") else open.sendSafety("[${prompt.modelHint}]", prompt.line)
                 if (prompt.urgent) viewModelScope.launch {
                     delay(URGENT_FALLBACK_MS)
                     if (lastEmoAudioAt < sentAt) {
@@ -854,7 +855,7 @@ class HomeViewModel @Inject constructor(
             }
             // No conversation open: an urgent warning can't wait for one to connect.
             prompt.urgent -> speech.say(prompt.line, urgent = true)
-            else -> startTalking(opener = prompt.modelHint)
+            else -> startTalking(opener = prompt.modelHint, openerSafetyLine = prompt.line)
         }
     }
 
@@ -919,8 +920,11 @@ class HomeViewModel @Inject constructor(
         }
     }
 
-    /** [opener] is set only when the [InitiativeEngine] is the one starting this, not the user. */
-    private fun startTalking(opener: String? = null, openerIsSpeech: Boolean = false) {
+    /**
+     * [opener] is set only when the [InitiativeEngine] is the one starting this, not the user.
+     * [openerSafetyLine]: the opener is a safety note, said as this fixed line when no model may.
+     */
+    private fun startTalking(opener: String? = null, openerIsSpeech: Boolean = false, openerSafetyLine: String? = null) {
         if (session != null || openingSession) return
         openingSession = true
         viewModelScope.launch {
@@ -943,7 +947,8 @@ class HomeViewModel @Inject constructor(
                 // call in that turn emits CompanionEvent.Requested — which only reaches us once the
                 // collect below is subscribed. Inline, a tool-calling opener just timed out.
                 if (opener != null) viewModelScope.launch {
-                    live.sendText(if (openerIsSpeech) opener else "[$opener]")
+                    val text = if (openerIsSpeech) opener else "[$opener]"
+                    if (openerSafetyLine != null) live.sendSafety(text, openerSafetyLine) else live.sendText(text)
                 }
                 viewModelScope.launch { checkCarIdentity() }
                 live.events.collect(::onCompanionEvent)
