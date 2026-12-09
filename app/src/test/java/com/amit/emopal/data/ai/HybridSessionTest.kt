@@ -7,6 +7,7 @@ import com.amit.emopal.domain.billing.PlanLimits
 import com.amit.emopal.domain.command.PetCommand
 import com.amit.emopal.domain.metrics.TurnCost
 import com.amit.emopal.domain.metrics.TurnEngine
+import com.amit.emopal.domain.metrics.TurnPricing
 import com.amit.emopal.domain.model.DriverLanguage
 import com.amit.emopal.domain.ports.DayUsage
 import com.amit.emopal.domain.ports.SpeechOutput
@@ -106,14 +107,17 @@ class HybridSessionTest {
     private val chatRequests = mutableListOf<List<Content>>()
     /** What flash-lite answers; runs inside the chat call. */
     private var liteAnswer: suspend () -> String = { "Chalaata hoon." }
+    /** Scripted model turns (e.g. a function call), used before [liteAnswer]. */
+    private val liteTurns = ArrayDeque<Content>()
+    private var answeringModel = "gemini-3.5-flash-lite"
 
     private val chat = GeminiChat(
         generate = { contents, _ ->
-            chatRequests += contents
-            val text = liteAnswer()
+            chatRequests += contents.toList()
+            val turn = liteTurns.removeFirstOrNull() ?: Content("model", listOf(TextPart(liteAnswer())))
             log += "chat returned"
-            "gemini-3.5-flash-lite" to GenerateContentResponse(
-                content = Content("model", listOf(TextPart(text))),
+            answeringModel to GenerateContentResponse(
+                content = turn,
                 finishReason = "STOP",
                 blockReason = null,
                 usageMetadata = UsageMetadata(100, 5, 105, null, 80)
@@ -315,5 +319,110 @@ class HybridSessionTest {
         val response = toolReply!!.response
         assertEquals(JsonPrimitive("Done."), response["result"])
         assertTrue(response.containsKey("replyIn"))
+    }
+
+    // ── Review round 1 ──
+
+    private fun cappedFree(): Plan {
+        ledger.today = DayUsage(turns = PlanDefaults.of(Plan.FREE).dailyTurns, liveTurns = 0, webAnswers = 0, inr = 2.0)
+        return Plan.FREE
+    }
+
+    @Test
+    fun `a Live turn that says nothing is answered by flash-lite`() = test {
+        nextPersona = { FakeVoice("persona") { _, _ -> LiveReply("", listOf(cost(TurnEngine.LIVE)), null) } }
+        liteAnswer = { "Haan, bataiye." }
+        val r = runner(Plan.PRO)
+        r.run("आज मेरा दिन बहुत खराब निकला।")
+
+        assertEquals(1, chatRequests.size)
+        assertEquals(listOf("Haan, bataiye."), reader.said)
+        assertTrue(personas.single().closed)
+        val (engine, costs) = ledger.records.single()
+        assertEquals(TurnEngine.LITE, engine)
+        assertEquals(listOf(TurnEngine.LIVE, TurnEngine.LITE, TurnEngine.READER), costs.map { it.engine })
+    }
+
+    @Test
+    fun `at the cap an app note is skipped entirely`() = test {
+        val r = runner(cappedFree())
+        r.run("[You've just entered Jaipur. Mention it if it fits.]")
+
+        assertTrue(chatRequests.isEmpty())
+        assertTrue(speech.said.isEmpty())
+        assertTrue(reader.said.isEmpty())
+        assertTrue(sink.written.isEmpty())
+        assertTrue(ledger.records.isEmpty())
+    }
+
+    @Test
+    fun `at the cap an urgent warning is still spoken`() = test {
+        liteAnswer = { "Aankhein bhaari lag rahi hain, thoda ruk jaiye." }
+        val r = runner(cappedFree())
+        r.run("[The driver looks drowsy. Warn them now.]", urgent = true)
+
+        assertEquals(1, chatRequests.size)
+        assertEquals(listOf("Aankhein bhaari lag rahi hain, thoda ruk jaiye."), reader.said)
+        assertEquals(TurnEngine.SHORTCUT, ledger.records.single().first)
+    }
+
+    @Test
+    fun `an app note goes to flash-lite with no filler, never Live, and uses no daily turn`() = test {
+        val r = runner(Plan.PRO)
+        r.warmUp(persona = true)
+        r.run("[You've just entered Jaipur. Mention it if it fits.]")
+
+        assertEquals(1, chatRequests.size)
+        assertTrue(personas.single().said.isEmpty())
+        assertTrue(sink.written.isEmpty())
+        assertEquals(TurnEngine.SHORTCUT, ledger.records.single().first)
+    }
+
+    @Test
+    fun `a command the dead persona already ran is not run again by flash-lite`() = test {
+        nextPersona = {
+            FakeVoice("persona") { _, onToolCall ->
+                onToolCall(FunctionCallPart("pauseMedia", JsonObject(emptyMap()), "c1"))
+                throw LiveNetworkException("Live closed mid-turn: 1006")
+            }
+        }
+        liteTurns += Content("model", listOf(FunctionCallPart("pauseMedia", JsonObject(emptyMap()), "c2")))
+        liteAnswer = { "Rok diya." }
+        runner(Plan.PRO).run("आज मेरा दिन बहुत खराब निकला।")
+
+        assertEquals(listOf<PetCommand>(PetCommand.PauseMedia), commands)
+        assertEquals(listOf("Rok diya."), reader.said)
+    }
+
+    @Test
+    fun `an apology waits for the filler to finish`() = test {
+        liteAnswer = { throw GeminiTimeoutException("slow") }
+        runner(Plan.PRO).run("Play a video of Kishore Kumar")
+
+        assertEquals(listOf("clip", "tts:Sorry, that's taking too long — try asking again."), log)
+    }
+
+    @Test
+    fun `a lite reply cut off while being read is dropped from the history`() = test {
+        val r = runner(Plan.PRO)
+        reader.answer = { text, _ ->
+            r.stopAll()
+            LiveReply(text, listOf(cost(TurnEngine.READER)), 350)
+        }
+        r.run("Play a video of Kishore Kumar")
+        reader.answer = { text, _ -> LiveReply(text, listOf(cost(TurnEngine.READER)), 350) }
+        r.run("Play a video of Kishore Kumar")
+
+        assertEquals(1, chatRequests.last().size)
+    }
+
+    @Test
+    fun `a reply from the priority fallback model is priced at its own rates`() = test {
+        answeringModel = "gemini-3.8-flash"
+        runner(Plan.PRO).run("Play a video of Kishore Kumar")
+
+        val lite = ledger.records.single().second.first()
+        assertEquals(TurnPricing.textInr("gemini-3.8-flash", 100, 80, 5), lite.inr, 1e-12)
+        assertTrue(lite.inr > TurnPricing.liteInr(100, 80, 5))
     }
 }

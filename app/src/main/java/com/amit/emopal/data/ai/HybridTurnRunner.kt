@@ -28,95 +28,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
-/** Pre-recorded clips in EMO's voice (raw 24 kHz PCM); null when not recorded yet. */
-interface TurnClips {
-    fun filler(category: FillerCategory, language: DriverLanguage): ByteArray?
-    fun capReached(language: DriverLanguage): ByteArray?
-}
-
-/** One session's totals, for its telemetry row. */
-class HybridStats {
-    var liteTurns = 0; private set
-    var liveTurns = 0; private set
-    var readerTurns = 0; private set
-    var shortcutTurns = 0; private set
-    var cappedTurns = 0; private set
-    var toolCalls = 0; private set
-    var interruptions = 0; private set
-    var promptTokens = 0L; private set
-    var cachedTokens = 0L; private set
-    var outputTokens = 0L; private set
-    var audioInTokens = 0L; private set
-    var audioOutTokens = 0L; private set
-    var costInr = 0.0; private set
-
-    @Synchronized fun lite() { liteTurns++ }
-    @Synchronized fun live() { liveTurns++ }
-    @Synchronized fun read() { readerTurns++ }
-    @Synchronized fun shortcut() { shortcutTurns++ }
-    @Synchronized fun capped() { cappedTurns++ }
-    @Synchronized fun tool() { toolCalls++ }
-    @Synchronized fun interrupted() { interruptions++ }
-
-    @Synchronized fun add(costs: List<TurnCost>) = costs.forEach {
-        promptTokens += it.promptTokens
-        cachedTokens += it.cachedTokens
-        outputTokens += it.outputTokens
-        audioInTokens += it.audioInTokens
-        audioOutTokens += it.audioOutTokens
-        costInr += it.inr
-    }
-}
-
-/**
- * One Live session, opened on first use (or early by [warmUp]) and reopened after it fails.
- * Never throws from [warmUp]; [get] throws whatever opening threw.
- */
-internal class VoiceSlot(private val name: String, private val open: suspend () -> SpokenTurns) {
-    private val mutex = Mutex()
-    @Volatile private var session: SpokenTurns? = null
-    @Volatile private var closed = false
-
-    /** The open session, if any, without opening one. */
-    val current: SpokenTurns? get() = session
-
-    suspend fun get(): SpokenTurns = session ?: mutex.withLock {
-        session ?: open().also {
-            if (closed) {
-                it.close()
-                throw CancellationException("$name opened after the session closed")
-            }
-            session = it
-        }
-    }
-
-    suspend fun warmUp() {
-        try {
-            get()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.w(TAG, "$name didn't open; will retry when needed", e)
-        }
-    }
-
-    /** [failed] is unusable: close it, and open a fresh one on the next [get]. */
-    fun drop(failed: SpokenTurns) {
-        if (session === failed) session = null
-        failed.close()
-    }
-
-    fun close() {
-        closed = true
-        session?.close()
-        session = null
-    }
-
-    private companion object {
-        const val TAG = "VoiceSlot"
-    }
-}
-
 /**
  * One driver turn, routed by [TurnPlanner] and run end to end, always in EMO's one voice:
  *
@@ -129,9 +40,11 @@ internal class VoiceSlot(private val name: String, private val open: suspend () 
  *   exchange. If the persona's socket dies, the same text is answered by the Lite path in the
  *   same turn (never silence) and the persona reopens on the next Live turn.
  *
- * A reader failure falls back to the phone's voice. App notes (`[...]` lines from the app, e.g. a
- * sleepiness warning) skip shortcuts and the cap and are recorded as shortcut turns, so they never
- * use up the driver's daily turns (safety must work on every plan).
+ * A reader failure falls back to the phone's voice; a persona turn with no audio falls back to
+ * the Lite path. App notes (`[...]` lines from the app) are EMO's own initiative and are recorded
+ * as shortcut turns (their spend counts, the driver's daily turns don't): an ordinary note goes to
+ * flash-lite only, with no filler, and is skipped at the cap; an urgent one (a safety warning) is
+ * exempt from the cap and may use Live.
  *
  * Barge-in ([stopAll]): whatever was cut off is not added to the other model's history. The
  * persona's own transcript may include words that were never heard, and the lite chat rolls back.
@@ -166,7 +79,13 @@ class HybridTurnRunner(
 
     /** Barge-in landed on this turn. */
     @Volatile private var cut = false
-    private var webAnswer = false
+    @Volatile private var webAnswer = false
+
+    /**
+     * Commands the app already ran this turn, with their results. A persona that dies after a
+     * tool call hands the same text to flash-lite, which would ask for the same command again.
+     */
+    private val executed = HashMap<PetCommand, String?>()
 
     /** Context from the app, folded into the next model turn's text rather than sent as its own. */
     private val ambientLock = Any()
@@ -203,11 +122,16 @@ class HybridTurnRunner(
         prefixed
     }
 
-    suspend fun run(text: String) {
+    /**
+     * One turn. [urgent]: a safety note from the app (`sendUrgent`); it is exempt from the cap
+     * and may use Live. Other app notes (`[...]`) never use Live and are skipped at the cap.
+     */
+    suspend fun run(text: String, urgent: Boolean = false) {
         cut = false
         startedMedia = false
         webAnswer = false
-        val appNote = text.trimStart().startsWith("[")
+        synchronized(executed) { executed.clear() }
+        val appNote = urgent || text.trimStart().startsWith("[")
         if (!appNote) {
             lastSpokenText = text
             lastDetectedLanguage = recognizerLanguage()
@@ -217,10 +141,20 @@ class HybridTurnRunner(
         val usage = ledger.today()
         val spent = ledger.monthSpentInr()
         val date = today()
-        if (appNote) {
+        // App notes are EMO's own initiative: recorded as shortcut turns (their spend counts
+        // toward the budget, but they never use the driver's daily turns), with no filler.
+        if (urgent) {
             val useLive = LiveBudget.allowLive(limits, usage, spent, date.dayOfMonth, date.lengthOfMonth())
             if (useLive) live(text, takeAmbient(text), language, charged = false)
             else lite(text, takeAmbient(text), category = null, language, charged = false)
+            return
+        }
+        if (appNote) {
+            if (!LiveBudget.turnAllowed(limits, usage)) {
+                Log.d(TAG, "capped: skipping app note ${text.take(60)}")
+                return
+            }
+            lite(text, takeAmbient(text), category = null, language, charged = false)
             return
         }
         when (val route = planner.route(text, limits, usage, spent, date, knownPlaces)) {
@@ -268,29 +202,39 @@ class HybridTurnRunner(
         if (clip != null) play(clip) else speech.say(FillerCopy.lines.getValue(FillerCopy.CAP to language))
     }
 
-    /** [category] null: no filler (app notes). [charged] false: recorded as a shortcut turn. */
+    /**
+     * [category] null: no filler (app notes). [charged] false: recorded as a shortcut turn.
+     * [earlier]: what a failed persona attempt at this turn already cost.
+     */
     private suspend fun lite(
         userText: String,
         prompt: String,
         category: FillerCategory?,
         language: DriverLanguage,
-        charged: Boolean
+        charged: Boolean,
+        earlier: List<TurnCost> = emptyList()
     ): Unit = coroutineScope {
         Log.d(TAG, "lite turn: ${userText.take(40)}")
         stats.lite()
         val clip = category?.let { clips.filler(it, language) }
         val filler = clip?.let { launch(audioDispatcher) { play(it) } }
-        val costs = mutableListOf<TurnCost>()
+        val costs = earlier.toMutableList()
+        val checkpoint = chat.checkpoint()
         try {
-            val reply = askChat(prompt, costs, apologise = !prompt.trimStart().startsWith("["))
+            val outcome = askChat(prompt, costs, apologise = !prompt.trimStart().startsWith("["))
             filler?.join()
-            if (reply != null) {
+            outcome.apology?.let { speech.say(it) }
+            outcome.reply?.let { reply ->
                 onSaid(reply)
                 costs += speakReply(reply)
-                if (!cut) shareWithPersona(prompt, reply)
+                // Cut off while being read: as if never asked, for both models.
+                if (cut) chat.rollbackTo(checkpoint) else shareWithPersona(prompt, reply)
             }
+        } catch (e: CancellationException) {
+            chat.rollbackTo(checkpoint)
+            throw e
         } finally {
-            // Nothing billed means flash-lite never answered (an apology was said): not a turn.
+            // Nothing billed means no model answered (an apology was said): not a turn.
             if (costs.isNotEmpty()) {
                 ledger.record(if (charged) TurnEngine.LITE else TurnEngine.SHORTCUT, costs, webAnswer)
                 stats.add(costs)
@@ -310,6 +254,12 @@ class HybridTurnRunner(
         if (session != null) {
             try {
                 val reply = session.say(prompt, ::executeTool)
+                if (!cut && reply.firstAudioMs == null) {
+                    // Nothing heard: answer with flash-lite rather than leave the driver in silence.
+                    Log.w(TAG, "persona said nothing, answering with flash-lite")
+                    persona.drop(session)
+                    return liteFallback(userText, prompt, language, charged, reply.costs)
+                }
                 stats.live()
                 stats.add(reply.costs)
                 ledger.record(if (charged) TurnEngine.LIVE else TurnEngine.SHORTCUT, reply.costs, webAnswer)
@@ -328,14 +278,28 @@ class HybridTurnRunner(
                 persona.drop(session)
             }
         }
+        liteFallback(userText, prompt, language, charged, emptyList())
+    }
+
+    /** The same turn, answered by flash-lite after the persona failed it: never silence. */
+    private suspend fun liteFallback(
+        userText: String,
+        prompt: String,
+        language: DriverLanguage,
+        charged: Boolean,
+        earlier: List<TurnCost>
+    ) {
         val category = (OnDeviceIntents.classify(userText) as? TurnKind.Command)?.category ?: FillerCategory.GENERIC
-        lite(userText, prompt, if (prompt.trimStart().startsWith("[")) null else category, language, charged)
+        lite(userText, prompt, if (prompt.trimStart().startsWith("[")) null else category, language, charged, earlier)
     }
 
     // ── Pieces ──
 
-    /** flash-lite's function-calling loop; speaks its own apology on failure. Null: nothing to read out. */
-    private suspend fun askChat(prompt: String, costs: MutableList<TurnCost>, apologise: Boolean): String? {
+    /** What flash-lite came back with: a reply to read out, or an apology to say (after the filler). */
+    private class ChatOutcome(val reply: String? = null, val apology: String? = null)
+
+    /** flash-lite's function-calling loop. Never throws except on cancellation. */
+    private suspend fun askChat(prompt: String, costs: MutableList<TurnCost>, apologise: Boolean): ChatOutcome {
         val checkpoint = chat.checkpoint()
         try {
             var response = chat.send(prompt).also { costs += it.liteCosts() }
@@ -353,26 +317,26 @@ class HybridTurnRunner(
                 response = chat.send(content("user") { for (part in parts) part(part) }).also { costs += it.liteCosts() }
             }
             val reply = response.text?.trim().orEmpty()
-            if (reply.isNotEmpty()) return reply
+            if (reply.isNotEmpty()) return ChatOutcome(reply = reply)
             if (rounds == 0 && apologise) {
                 Log.w(TAG, "empty reply again (finishReason=${response.finishReason})")
-                speech.say("Sorry, I didn't catch that — say it again?")
+                return ChatOutcome(apology = "Sorry, I didn't catch that — say it again?")
             }
         } catch (e: GeminiTimeoutException) {
             Log.w(TAG, "flash-lite timed out", e)
-            speech.say("Sorry, that's taking too long — try asking again.")
+            return ChatOutcome(apology = "Sorry, that's taking too long — try asking again.")
         } catch (e: GeminiBusyException) {
             Log.w(TAG, "flash-lite busy", e)
-            speech.say("I'm a bit swamped right now — try asking again in a moment.")
+            return ChatOutcome(apology = "I'm a bit swamped right now — try asking again in a moment.")
         } catch (e: CancellationException) {
             // Interrupted: as if this turn never happened (see GeminiChat.rollbackTo).
             chat.rollbackTo(checkpoint)
             throw e
         } catch (e: Exception) {
             Log.w(TAG, "flash-lite failed", e)
-            speech.say("Sorry, I didn't catch that — try asking again.")
+            return ChatOutcome(apology = "Sorry, I didn't catch that — try asking again.")
         }
-        return null
+        return ChatOutcome()
     }
 
     /** The reader reads [text] in EMO's voice; the phone's voice if the reader fails or stays silent. */
@@ -427,7 +391,13 @@ class HybridTurnRunner(
             command is PetCommand.PlayMyUsual || command is PetCommand.Mute
         ) startedMedia = true
         if (command is PetCommand.WebSearch) webAnswer = true
-        return requestCommand(command)
+        synchronized(executed) {
+            if (command in executed) {
+                Log.d(TAG, "$command already ran this turn, reusing its result")
+                return executed[command]
+            }
+        }
+        return requestCommand(command).also { result -> synchronized(executed) { executed[command] = result } }
     }
 
     /** Shared by flash-lite and the persona: a tool call out to the app, its result back. */
@@ -478,13 +448,14 @@ class HybridTurnRunner(
 
     private fun GenerateContentResponse.isEmpty(): Boolean = functionCalls.isEmpty() && text.isNullOrBlank()
 
-    /** Priced as flash-lite; with thinking off, candidates are all billed output. */
+    /** Priced at the rates of the model that answered (the priority chain can fall through). */
     private fun GenerateContentResponse.liteCosts(): List<TurnCost> {
         val usage = usageMetadata ?: return emptyList()
         val prompt = usage.promptTokenCount ?: 0
         val cached = usage.cachedContentTokenCount ?: 0
-        val output = usage.candidatesTokenCount ?: 0
-        return listOf(TurnCost(TurnEngine.LITE, prompt, cached, output, 0, 0, TurnPricing.liteInr(prompt, cached, output)))
+        val output = (usage.candidatesTokenCount ?: 0) + (usage.thoughtsTokenCount ?: 0)
+        val inr = TurnPricing.textInr(chat.lastModel, prompt, cached, output)
+        return listOf(TurnCost(TurnEngine.LITE, prompt, cached, output, 0, 0, inr))
     }
 
     private companion object {

@@ -884,11 +884,16 @@ class GeminiChat internal constructor(
 ) {
     private val history = preamble.toMutableList()
 
+    /** The model that answered the last [send] (the chain's head before any): for pricing. */
+    @Volatile var lastModel: String = chain.first()
+        private set
+
     suspend fun send(text: String): GenerateContentResponse = send(content { text(text) })
 
     /** [message] must be role "user" — a plain prompt or a turn of function responses. */
     suspend fun send(message: Content): GenerateContentResponse {
         val (model, response) = generate(history + message, chain)
+        lastModel = model
         chain = chain.dropWhile { it != model }
         val reply = response.content
         history += message

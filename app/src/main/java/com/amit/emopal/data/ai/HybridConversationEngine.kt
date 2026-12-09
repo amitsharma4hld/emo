@@ -44,8 +44,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -130,18 +128,23 @@ class HybridConversationEngine @Inject constructor(
         override val events: Flow<CompanionEvent> = _events.asSharedFlow()
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         private var listenJob: Job? = null
-        /** The turn running now, if any: its own job so [interrupt] can cancel just the turn. */
-        @Volatile private var turnJob: Job? = null
         private var followUpJob: Job? = null
         private val startedAt = System.currentTimeMillis()
         private var closed = false
 
-        /**
-         * One turn at a time. Heard speech and app hints ([sendText]) both start turns from
-         * different coroutines; unguarded, a town callout landing mid-answer meant two replies
-         * talking over each other (drives, 2026-10-12).
-         */
-        private val turnLock = Mutex()
+        private val turns = TurnSequencer(
+            scope = scope,
+            turn = { text, urgent -> turn(text, urgent) },
+            fold = { text ->
+                Log.d(TAG, "turn in progress, folding into context: $text")
+                runner.addContext(text)
+            },
+            stopVoices = {
+                Log.d(TAG, "interrupted: dropping this turn, listening fresh")
+                runner.stopAll()
+            },
+            onInterrupted = { _events.tryEmit(CompanionEvent.Idle) }
+        )
 
         /** When EMO last finished a turn (or the session opened): the start of the follow-up window. */
         @Volatile private var lastTurnEndedAt = System.currentTimeMillis()
@@ -211,45 +214,25 @@ class HybridConversationEngine @Inject constructor(
                     }
                     Log.d(TAG, "heard: $heard")
                     _events.tryEmit(CompanionEvent.Heard(heard))
-                    runTurn(heard)
+                    turns.run(heard)
                 }
             }
             scheduleFollowUpEnd()
         }
 
-        /**
-         * An app hint arriving mid-turn is folded into the next turn's context instead of queued:
-         * by the time the current reply ends it's stale, and a second unprompted reply right
-         * after the first is the double answer [turnLock] exists to stop.
-         */
-        override suspend fun sendText(text: String) {
-            if (turnLock.isLocked) {
-                Log.d(TAG, "turn in progress, folding into context: $text")
-                runner.addContext(text)
-                return
-            }
-            runTurn(text)
-        }
+        override suspend fun sendText(text: String) = turns.send(text)
 
-        private suspend fun runTurn(text: String) {
-            scope.launch { turn(text) }.also { turnJob = it }.join()
-        }
+        /** Cuts off whatever EMO is saying and says the warning now (exempt from the daily cap). */
+        override suspend fun sendUrgent(text: String) = turns.sendUrgent(text)
 
-        override suspend fun interrupt() {
-            val job = turnJob?.takeIf { it.isActive } ?: return
-            Log.d(TAG, "interrupted: dropping this turn, listening fresh")
-            runner.stopAll()
-            job.cancel()
-            job.join()
-            _events.tryEmit(CompanionEvent.Idle)
-        }
+        override suspend fun interrupt() = turns.interrupt()
 
         /** Mic off for the whole turn, back on only once it's fully done, success or failure. */
-        private suspend fun turn(text: String) = turnLock.withLock {
+        private suspend fun turn(text: String, urgent: Boolean) {
             stt.pause()
             var handBack = false
             try {
-                runner.run(text)
+                runner.run(text, urgent)
                 handBack = runner.startedMedia
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -285,7 +268,7 @@ class HybridConversationEngine @Inject constructor(
             followUpJob?.cancel()
             followUpJob = scope.launch {
                 delay(FOLLOW_UP_MS)
-                if (!turnLock.isLocked && isOutsideFollowUp()) {
+                if (!turns.busy && isOutsideFollowUp()) {
                     Log.d(TAG, "music playing and follow-up window over: back to wake word")
                     _events.tryEmit(CompanionEvent.Dismissed)
                 }
@@ -307,7 +290,6 @@ class HybridConversationEngine @Inject constructor(
             stt.stop()
             listenJob?.cancel()
             followUpJob?.cancel()
-            turnJob?.cancel()
             runner.close()
             audioRoute.exit()
             audioFocus.abandon()
