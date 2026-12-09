@@ -1,7 +1,7 @@
 package com.amit.emopal.di
 
 import com.amit.emopal.data.repository.PetRepositoryImpl
-import com.amit.emopal.data.billing.PrefsDebugEntitlements
+import com.amit.emopal.data.billing.PlayBillingEntitlements
 import com.amit.emopal.data.billing.RemotePlanLimits
 import com.amit.emopal.data.usage.PrefsTurnLedger
 import com.amit.emopal.domain.billing.PlanLimitsSource
@@ -29,7 +29,7 @@ abstract class RepositoryModule {
 
     @Binds
     @Singleton
-    abstract fun bindEntitlements(impl: PrefsDebugEntitlements): Entitlements
+    abstract fun bindEntitlements(impl: PlayBillingEntitlements): Entitlements
 
     @Binds
     @Singleton

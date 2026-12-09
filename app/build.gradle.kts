@@ -103,6 +103,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.lifecycle.process)
+    implementation(libs.billing.ktx)
     implementation(libs.androidx.activity.compose)
     // CarConnection — the official "is my phone connected to Android Auto right now" signal.
     // No manifest declaration of its own, no Bluetooth permission needed for this part.

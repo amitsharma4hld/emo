@@ -22,14 +22,25 @@ import com.amit.emopal.presentation.home.HomeRoute
 import com.amit.emopal.presentation.memory.MemoryRoute
 import com.amit.emopal.presentation.settings.SettingsRoute
 import com.amit.emopal.presentation.theme.EmoPalTheme
+import androidx.lifecycle.lifecycleScope
+import com.amit.emopal.domain.ports.Entitlements
 import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
+import kotlinx.coroutines.launch
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
 
+    @Inject lateinit var entitlements: Entitlements
+
     /** Set from [onNewIntent] too, so a notification tap reaches a still-alive instance the same
      *  way a cold start does — see [com.amit.emopal.service.ProactiveNudgeWorker]. */
     private var pendingOpener = mutableStateOf<String?>(null)
+
+    override fun onResume() {
+        super.onResume()
+        lifecycleScope.launch { entitlements.refresh() }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()

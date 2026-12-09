@@ -1,7 +1,7 @@
 package com.amit.emopal.data
 
 import com.amit.emopal.core.Clock
-import com.amit.emopal.data.billing.PrefsDebugEntitlements
+import com.amit.emopal.data.billing.DebugPlanOverride
 import com.amit.emopal.data.billing.RemotePlanLimits
 import com.amit.emopal.domain.billing.Plan
 import com.amit.emopal.domain.billing.PlanDefaults
@@ -94,11 +94,13 @@ class RemotePlanLimitsTest {
     }
 
     @Test
-    fun `debug entitlements default to FREE and persist`() {
-        val first = PrefsDebugEntitlements(prefs)
-        assertEquals(Plan.FREE, first.plan.value)
+    fun `debug plan override defaults to none and persists`() {
+        val first = DebugPlanOverride(prefs)
+        assertEquals(null, first.override.value)
         first.set(Plan.PRO)
-        assertEquals(Plan.PRO, first.plan.value)
-        assertEquals(Plan.PRO, PrefsDebugEntitlements(prefs).plan.value)
+        assertEquals(Plan.PRO, first.override.value)
+        assertEquals(Plan.PRO, DebugPlanOverride(prefs).override.value)
+        first.set(null)
+        assertEquals(null, DebugPlanOverride(prefs).override.value)
     }
 }

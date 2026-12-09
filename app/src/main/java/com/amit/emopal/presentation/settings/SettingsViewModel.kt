@@ -2,6 +2,8 @@ package com.amit.emopal.presentation.settings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.amit.emopal.data.billing.DebugPlanOverride
+import com.amit.emopal.domain.billing.Plan
 import com.amit.emopal.domain.model.ConversationLanguage
 import com.amit.emopal.domain.model.DrivePersona
 import com.amit.emopal.domain.ports.CabinMemberRepository
@@ -25,7 +27,8 @@ import kotlinx.coroutines.launch
 class SettingsViewModel @Inject constructor(
     private val proactiveState: ProactiveStateStore,
     private val personaController: PersonaController,
-    private val cabinMembers: CabinMemberRepository
+    private val cabinMembers: CabinMemberRepository,
+    private val debugPlanOverride: DebugPlanOverride
 ) : ViewModel() {
 
     fun autoLaunchEnabled(): Boolean = proactiveState.autoLaunchEnabled()
@@ -59,4 +62,8 @@ class SettingsViewModel @Inject constructor(
     fun setRecognitionEnabled(enabled: Boolean) = viewModelScope.launch {
         cabinMembers.setRecognitionEnabled(enabled)
     }
+
+    /** Debug builds only: forces a plan regardless of Play. `null` = no override. */
+    val planOverride: StateFlow<Plan?> = debugPlanOverride.override
+    fun setPlanOverride(plan: Plan?) = debugPlanOverride.set(plan)
 }

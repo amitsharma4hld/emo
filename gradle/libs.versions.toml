@@ -7,6 +7,7 @@ room = "2.6.1"
 composeBom = "2024.09.02"
 coreKtx = "1.13.1"
 lifecycle = "2.8.6"
+billing = "8.0.0"
 activityCompose = "1.9.2"
 hiltWork = "1.2.0"
 work = "2.9.1"
@@ -27,6 +28,7 @@ androidx-lifecycle-runtime-ktx = { module = "androidx.lifecycle:lifecycle-runtim
 androidx-lifecycle-runtime-compose = { module = "androidx.lifecycle:lifecycle-runtime-compose", version.ref = "lifecycle" }
 androidx-lifecycle-viewmodel-compose = { module = "androidx.lifecycle:lifecycle-viewmodel-compose", version.ref = "lifecycle" }
 androidx-lifecycle-process = { module = "androidx.lifecycle:lifecycle-process", version.ref = "lifecycle" }
+billing-ktx = { module = "com.android.billingclient:billing-ktx", version.ref = "billing" }
 androidx-car-app = { module = "androidx.car.app:app", version.ref = "carApp" }
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activityCompose" }
 

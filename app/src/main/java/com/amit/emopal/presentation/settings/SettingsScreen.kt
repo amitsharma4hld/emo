@@ -29,6 +29,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.amit.emopal.BuildConfig
+import com.amit.emopal.domain.billing.Plan
 import com.amit.emopal.domain.model.ConversationLanguage
 import com.amit.emopal.domain.model.DrivePersona
 
@@ -48,6 +50,7 @@ fun SettingsRoute(
     val persona by viewModel.persona.collectAsStateWithLifecycle()
     val recognitionEnabled by viewModel.recognitionEnabled.collectAsStateWithLifecycle()
     val memberCount by viewModel.memberCount.collectAsStateWithLifecycle()
+    val planOverride by viewModel.planOverride.collectAsStateWithLifecycle()
 
     SettingsScreen(
         autoLaunchEnabled = enabled,
@@ -57,6 +60,8 @@ fun SettingsRoute(
         screenCardsEnabled = screenCards,
         recognitionEnabled = recognitionEnabled,
         memberCount = memberCount,
+        planOverride = planOverride,
+        onPlanOverrideChange = viewModel::setPlanOverride,
         onAutoLaunchEnabledChange = {
             enabled = it
             viewModel.setAutoLaunchEnabled(it)
@@ -101,7 +106,9 @@ fun SettingsScreen(
     onOpenMemory: () -> Unit,
     onOpenCabinMembers: () -> Unit,
     onOpenUsage: () -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    planOverride: Plan? = null,
+    onPlanOverrideChange: (Plan?) -> Unit = {}
 ) {
     Scaffold(
         topBar = {
@@ -269,6 +276,30 @@ fun SettingsScreen(
                     )
                 }
                 TextButton(onClick = onOpenUsage) { Text("Open") }
+            }
+
+            if (BuildConfig.DEBUG) {
+                Spacer(Modifier.height(28.dp))
+                Text("Plan override (debug)", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Forces a plan on this build instead of what Google Play says.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = planOverride == null,
+                        onClick = { onPlanOverrideChange(null) },
+                        label = { Text("None") }
+                    )
+                    for (option in Plan.entries) {
+                        FilterChip(
+                            selected = option == planOverride,
+                            onClick = { onPlanOverrideChange(option) },
+                            label = { Text(option.name.lowercase().replaceFirstChar { it.uppercase() }) }
+                        )
+                    }
+                }
             }
         }
     }
