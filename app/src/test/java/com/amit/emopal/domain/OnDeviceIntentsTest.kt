@@ -43,6 +43,20 @@ class OnDeviceIntentsTest {
         assertNull(s("speed badhao"))
     }
 
+    @Test fun speed_and_pause_ignore_look_alikes() {
+        assertNull(s("क्या आप स्पीड बढ़ा सकते हैं"))
+        assertNull(s("speed limit kya hai"))
+        assertNull(s("how to increase speed of the video"))
+        assertNull(s("एक पोज दो"))
+        assertNull(s("photo ke liye pose do"))
+        assertEquals(PetCommand.CurrentSpeed, s("what is my speed"))
+    }
+
+    @Test fun navigate_needs_imperative() {
+        assertNull(s("kal office jana hai", listOf("Office")))
+        assertNull(s("gym jana hai", listOf("Gym")))
+    }
+
     @Test fun navigate_home_only_with_known_place() {
         assertEquals(PetCommand.NavigateTo("Ghar"), s("ghar le chalo", listOf("Ghar")))
         assertNull(s("Ghar le chalo aur kuch Arijit bajao", listOf("Ghar")))

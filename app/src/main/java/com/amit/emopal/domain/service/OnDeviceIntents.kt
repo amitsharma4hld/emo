@@ -70,14 +70,22 @@ object OnDeviceIntents {
     // ---- Speed -----------------------------------------------------------------------------
 
     private val speedWords = setOf("raftaar", "raftar", "रफ्तार", "speed", "स्पीड")
+    /** A measurement ask: "how much", or "tell me". Generic "can you"/"what"/"how" are deliberately not here. */
     private val speedAsks = setOf(
         "kitni", "kitna", "कितनी", "कितना", "bata", "batao", "bataiye", "बता", "बताओ", "बताइए", "बताना",
-        "sakte", "सकते", "सकती", "what", "whats", "how", "current",
     )
+    private val speedAskPhrases = listOf(
+        listOf("what", "is", "the", "speed"), listOf("what", "is", "my", "speed"), listOf("what", "is", "our", "speed"),
+        listOf("whats", "my", "speed"), listOf("whats", "our", "speed"), listOf("whats", "the", "speed"),
+    )
+
+    /** Speed talk that is about changing or limiting speed, not reading it out. */
+    private val speedChangeWords = setOf("kam", "कम", "limit", "लिमिट", "increase", "decrease", "reduce", "slow", "fast", "faster")
+    private val speedChangePrefixes = listOf("badh", "बढ", "ghat", "घट")
 
     // ---- Pause media -----------------------------------------------------------------------
 
-    private val pauseWords = setOf("pause", "पॉज", "पाॅज", "पोज")
+    private val pauseWords = setOf("pause", "पॉज")
     private val pausePhrases = listOf(
         listOf("gaana", "band"), listOf("gana", "band"), listOf("गाना", "बंद"), listOf("गाने", "बंद"),
         listOf("music", "band"), listOf("stop", "the", "music"), listOf("stop", "music"),
@@ -87,7 +95,7 @@ object OnDeviceIntents {
 
     private val navigatePhrases = listOf(
         listOf("le", "chalo"), listOf("le", "chal"), listOf("le", "jao"), listOf("ले", "चलो"), listOf("ले", "चल"),
-        listOf("ले", "जाओ"), listOf("jana", "hai"), listOf("जाना", "है"), listOf("chalna", "hai"), listOf("चलना", "है"),
+        listOf("ले", "जाओ"),
         listOf("navigate"), listOf("take", "me"),
     )
 
@@ -167,7 +175,9 @@ object OnDeviceIntents {
     }
 
     private fun isSpeedQuestion(words: List<String>) =
-        words.any { it in speedWords } && words.any { it in speedAsks } && words.none { it in negations }
+        words.any { it in speedWords } &&
+            (words.any { it in speedAsks } || speedAskPhrases.any { words.indexOfPhrase(it) >= 0 }) &&
+            words.none { it in negations || it in speedChangeWords || speedChangePrefixes.any { p -> it.startsWith(p) } }
 
     private fun isPause(words: List<String>) =
         words.none { it in negations } &&
