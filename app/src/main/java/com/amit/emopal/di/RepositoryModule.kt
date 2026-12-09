@@ -1,6 +1,8 @@
 package com.amit.emopal.di
 
 import com.amit.emopal.data.repository.PetRepositoryImpl
+import com.amit.emopal.data.usage.PrefsTurnLedger
+import com.amit.emopal.domain.ports.TurnLedger
 import com.amit.emopal.domain.repository.PetRepository
 import dagger.Binds
 import dagger.Module
@@ -16,4 +18,8 @@ abstract class RepositoryModule {
     @Binds
     @Singleton
     abstract fun bindPetRepository(impl: PetRepositoryImpl): PetRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindTurnLedger(impl: PrefsTurnLedger): TurnLedger
 }
