@@ -31,10 +31,14 @@ fi
 if ! bq --project_id "$PROJECT" show "$PROJECT:$BQ_DATASET.$BQ_TABLE" >/dev/null 2>&1; then
   bq --project_id "$PROJECT" mk --table --time_partitioning_field received_at \
     "$PROJECT:$BQ_DATASET.$BQ_TABLE" \
-    session_id:STRING,install_id:STRING,engine:STRING,model:STRING,route:STRING,started_at:TIMESTAMP,received_at:TIMESTAMP,duration_s:FLOAT,drive_minutes:FLOAT,turns:INTEGER,input_audio_s:FLOAT,output_audio_s:FLOAT,prompt_tokens:INTEGER,response_tokens:INTEGER,total_tokens:INTEGER,input_audio_tokens:INTEGER,output_audio_tokens:INTEGER,input_text_tokens:INTEGER,output_text_tokens:INTEGER,tool_calls:INTEGER,tool_failures:INTEGER,tool_cancellations:INTEGER,interruptions:INTEGER,false_interruptions:INTEGER,latency_p50_ms:FLOAT,latency_p90_ms:FLOAT,interrupt_p50_ms:FLOAT,reconnects:INTEGER,est_cost_usd:FLOAT,app_version:STRING
+    session_id:STRING,install_id:STRING,engine:STRING,model:STRING,route:STRING,started_at:TIMESTAMP,received_at:TIMESTAMP,duration_s:FLOAT,drive_minutes:FLOAT,turns:INTEGER,input_audio_s:FLOAT,output_audio_s:FLOAT,prompt_tokens:INTEGER,response_tokens:INTEGER,total_tokens:INTEGER,input_audio_tokens:INTEGER,output_audio_tokens:INTEGER,input_text_tokens:INTEGER,output_text_tokens:INTEGER,tool_calls:INTEGER,tool_failures:INTEGER,tool_cancellations:INTEGER,interruptions:INTEGER,false_interruptions:INTEGER,latency_p50_ms:FLOAT,latency_p90_ms:FLOAT,interrupt_p50_ms:FLOAT,reconnects:INTEGER,est_cost_usd:FLOAT,app_version:STRING,plan:STRING,lite_turns:INTEGER,live_turns:INTEGER,reader_turns:INTEGER,shortcut_turns:INTEGER,capped_turns:INTEGER,cached_tokens:INTEGER,cost_inr:FLOAT
 fi
 gcloud projects add-iam-policy-binding "$PROJECT" \
   --member "serviceAccount:$SA" --role roles/bigquery.dataEditor --condition=None --quiet >/dev/null
+
+# Env vars use gcloud's alternate delimiter (^@^) so PLAN_LIMITS_JSON may contain commas.
+ENV_VARS="GOOGLE_CLOUD_PROJECT=$PROJECT@VERTEX_LOCATION=global@VERTEX_LIVE_LOCATION=$LIVE_LOCATION@EMO_APP_KEY=$KEY@BQ_DATASET=$BQ_DATASET@BQ_TABLE=$BQ_TABLE"
+[[ -n "${PLAN_LIMITS_JSON:-}" ]] && ENV_VARS="$ENV_VARS@PLAN_LIMITS_JSON=$PLAN_LIMITS_JSON"
 
 # --timeout 3600: a Live WebSocket is one long request; Cloud Run's default 5 min would cut it.
 # --session-affinity keeps a reconnecting client on the same instance where possible.
@@ -47,7 +51,7 @@ gcloud run deploy emo-vertex-proxy \
   --memory 256Mi \
   --timeout 3600 \
   --session-affinity \
-  --set-env-vars "GOOGLE_CLOUD_PROJECT=$PROJECT,VERTEX_LOCATION=global,VERTEX_LIVE_LOCATION=$LIVE_LOCATION,EMO_APP_KEY=$KEY,BQ_DATASET=$BQ_DATASET,BQ_TABLE=$BQ_TABLE" \
+  --set-env-vars "^@^$ENV_VARS" \
   --quiet
 
 URL=$(gcloud run services describe emo-vertex-proxy --project "$PROJECT" --region "$REGION" --format='value(status.url)')
@@ -55,4 +59,7 @@ URL=$(gcloud run services describe emo-vertex-proxy --project "$PROJECT" --regio
 # Replace any previous values, then append the new ones.
 grep -vE '^(VERTEX_PROXY_KEY|VERTEX_PROXY_URL)=' "$PROPS" > "$PROPS.tmp" && mv "$PROPS.tmp" "$PROPS"
 printf 'VERTEX_PROXY_URL=%s\nVERTEX_PROXY_KEY=%s\n' "$URL" "$KEY" >> "$PROPS"
+# Existing tables need the per-plan telemetry columns added once (the mk above only covers new tables).
+echo "If emopal_fleet.sessions already existed, add the new columns once:"
+echo "  bq --project_id $PROJECT update $PROJECT:$BQ_DATASET.$BQ_TABLE --schema \"\$(bq --project_id $PROJECT show --schema --format=prettyjson $PROJECT:$BQ_DATASET.$BQ_TABLE | python3 -c 'import json,sys; s=json.load(sys.stdin); s+= [{\"name\":n,\"type\":t} for n,t in [(\"plan\",\"STRING\"),(\"lite_turns\",\"INTEGER\"),(\"live_turns\",\"INTEGER\"),(\"reader_turns\",\"INTEGER\"),(\"shortcut_turns\",\"INTEGER\"),(\"capped_turns\",\"INTEGER\"),(\"cached_tokens\",\"INTEGER\"),(\"cost_inr\",\"FLOAT\")]]; print(json.dumps(s))')\""
 echo "Deployed: $URL (key and URL written to local.properties)"
