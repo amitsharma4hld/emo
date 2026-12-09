@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
 import com.amit.emopal.domain.billing.PlanLimitsSource
+import com.amit.emopal.service.FillerRecordingWorker
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -23,6 +24,7 @@ class EmoPalApp : Application(), Configuration.Provider {
     override fun onCreate() {
         super.onCreate()
         appScope.launch { planLimits.refresh() }
+        FillerRecordingWorker.enqueue(this)
     }
 
     override val workManagerConfiguration: Configuration
