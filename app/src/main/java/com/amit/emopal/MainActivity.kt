@@ -73,7 +73,10 @@ class MainActivity : ComponentActivity() {
                 when {
                     isCoverScreen -> CoverHomeRoute()
                     showMemory -> MemoryRoute(onBack = { showMemory = false })
-                    showCabinMembers -> CabinMembersRoute(onBack = { showCabinMembers = false })
+                    showCabinMembers -> CabinMembersRoute(
+                        onOpenPlans = { /* Task 11 wires the Plans route */ },
+                        onBack = { showCabinMembers = false }
+                    )
                     showUsage -> com.amit.emopal.presentation.usage.UsageRoute(onBack = { showUsage = false })
                     showSettings -> SettingsRoute(
                         onBack = { showSettings = false },

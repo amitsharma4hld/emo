@@ -4,6 +4,8 @@ import android.util.Log
 import com.amit.emopal.data.media.FillerCopy
 import com.amit.emopal.domain.billing.LiveBudget
 import com.amit.emopal.domain.billing.PlanLimits
+import com.amit.emopal.domain.billing.FeatureGate
+import com.amit.emopal.domain.billing.Gate
 import com.amit.emopal.domain.command.PetCommand
 import com.amit.emopal.domain.metrics.TurnCost
 import com.amit.emopal.domain.metrics.TurnEngine
@@ -69,6 +71,8 @@ class HybridTurnRunner(
     private val requestCommand: suspend (PetCommand) -> String?,
     /** What EMO said this turn, for the screen. */
     private val onSaid: (String) -> Unit,
+    /** How many places are saved, for the plan's saved-places limit. */
+    private val savedPlaceCount: suspend () -> Int = { 0 },
     private val audioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
     val stats = HybridStats()
@@ -390,13 +394,18 @@ class HybridTurnRunner(
         if (command is PetCommand.PlayMusic || command is PetCommand.PlayVideo ||
             command is PetCommand.PlayMyUsual || command is PetCommand.Mute
         ) startedMedia = true
-        if (command is PetCommand.WebSearch) webAnswer = true
         synchronized(executed) {
             if (command in executed) {
                 Log.d(TAG, "$command already ran this turn, reusing its result")
                 return executed[command]
             }
         }
+        val gate = FeatureGate.check(command, limits(), ledger.today(), savedPlaceCount())
+        if (gate is Gate.Denied) {
+            Log.d(TAG, "$command denied by plan")
+            return gate.toolResult
+        }
+        if (command is PetCommand.WebSearch) webAnswer = true
         return requestCommand(command).also { result -> synchronized(executed) { executed[command] = result } }
     }
 

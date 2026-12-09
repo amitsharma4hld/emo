@@ -2,14 +2,18 @@ package com.amit.emopal.presentation.cabinmembers
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.amit.emopal.domain.billing.FeatureGate
+import com.amit.emopal.domain.billing.PlanLimitsSource
 import com.amit.emopal.domain.identity.CabinMember
 import com.amit.emopal.domain.ports.CabinMemberRepository
+import com.amit.emopal.domain.ports.Entitlements
 import com.amit.emopal.domain.ports.FaceEmbedder
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -24,7 +28,9 @@ data class EnrollUiState(
      *  photos" tally the plan calls for. */
     val acceptedSamples: List<String> = emptyList(),
     val rejectionMessage: String? = null,
-    val isProcessing: Boolean = false
+    val isProcessing: Boolean = false,
+    /** The plan's cabin-member cap, set only when a new member can't be added because it's reached. */
+    val planCap: Int? = null
 ) {
     val canFinish: Boolean get() = acceptedSamples.size >= MIN_SAMPLES
 
@@ -37,7 +43,9 @@ data class EnrollUiState(
  *  [EnrollStep.CAPTURE] with its id already known. */
 @HiltViewModel
 class EnrollMemberViewModel @Inject constructor(
-    private val repository: CabinMemberRepository
+    private val repository: CabinMemberRepository,
+    private val entitlements: Entitlements,
+    private val planLimits: PlanLimitsSource
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(EnrollUiState())
@@ -57,7 +65,18 @@ class EnrollMemberViewModel @Inject constructor(
                 relationship = existingMember.relationship.orEmpty(),
                 memberId = existingMember.id
             )
+        } else {
+            viewModelScope.launch { refreshPlanCap() }
         }
+    }
+
+    private fun limits() = planLimits.limits(entitlements.plan.value)
+
+    /** Sets [EnrollUiState.planCap] when the plan has no room for another person. */
+    private suspend fun refreshPlanCap() {
+        val limits = limits()
+        val full = !FeatureGate.canEnroll(limits, repository.observeAll().first().size)
+        _state.update { it.copy(planCap = if (full) limits.cabinMembers else null) }
     }
 
     fun updateName(name: String) = _state.update { it.copy(name = name) }
@@ -65,9 +84,14 @@ class EnrollMemberViewModel @Inject constructor(
 
     fun proceedToCapture() {
         val name = _state.value.name.trim()
-        if (name.isEmpty()) return
+        if (name.isEmpty() || _state.value.planCap != null) return
         _state.update { it.copy(isProcessing = true) }
         viewModelScope.launch {
+            refreshPlanCap()
+            if (_state.value.planCap != null) {
+                _state.update { it.copy(isProcessing = false) }
+                return@launch
+            }
             val member = repository.addMember(name, _state.value.relationship.trim().ifBlank { null })
             _state.update { it.copy(step = EnrollStep.CAPTURE, memberId = member.id, isProcessing = false) }
         }

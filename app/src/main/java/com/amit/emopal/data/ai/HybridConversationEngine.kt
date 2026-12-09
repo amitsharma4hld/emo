@@ -21,6 +21,7 @@ import com.amit.emopal.domain.ports.Entitlements
 import com.amit.emopal.domain.ports.SessionContext
 import com.amit.emopal.domain.ports.SpeechOutput
 import com.amit.emopal.domain.perception.DrivingState
+import com.amit.emopal.domain.ports.PlaceMemory
 import com.amit.emopal.domain.ports.TurnLedger
 import com.amit.emopal.domain.service.DriverLanguageTracker
 import com.amit.emopal.domain.service.FillerCategory
@@ -76,7 +77,8 @@ class HybridConversationEngine @Inject constructor(
     private val fillers: FillerLibrary,
     private val driverLanguage: DriverLanguageTracker,
     private val metrics: LiveMetricsRecorder,
-    private val planner: TurnPlanner
+    private val planner: TurnPlanner,
+    private val places: PlaceMemory
 ) : ConversationEngine {
 
     override val id: String = "hybrid"
@@ -93,7 +95,7 @@ class HybridConversationEngine @Inject constructor(
         val chain = if (limits.priority) GeminiClient.PRIORITY_CHAIN else GeminiClient.LITE_CHAIN
         val chat = gemini.startChat(
             systemInstruction = PersonaPrompt.static(),
-            tools = listOf(PetTools.tool),
+            tools = listOf(PetTools.toolFor(limits)),
             policy = TURN_POLICY,
             caller = "hybrid-lite",
             chain = chain,
@@ -106,7 +108,7 @@ class HybridConversationEngine @Inject constructor(
         val route = audioRoute.enter()
         val instruction = PersonaPrompt.build(context) + GeminiLiveConversationEngine.LIVE_VOICE_NOTES
         val session = HybridSession(
-            chat, context, plan, chain.first(), route.label,
+            chat, context, plan, limits, chain.first(), route.label,
             driving = context.driving is DrivingState.Moving,
             instruction = instruction
         )
@@ -118,6 +120,8 @@ class HybridConversationEngine @Inject constructor(
         chat: GeminiChat,
         private val context: SessionContext,
         private val plan: Plan,
+        /** The limits at open: the persona's tool declaration is fixed for the session. */
+        private val openLimits: PlanLimits,
         private val model: String,
         private val routeLabel: String,
         private val driving: Boolean,
@@ -179,7 +183,7 @@ class HybridConversationEngine @Inject constructor(
 
         private val runner = HybridTurnRunner(
             chat = chat,
-            openPersona = { LiveVoiceSession.openPersona(gemini, instruction, listOf(PetTools.tool), voiceSink()) },
+            openPersona = { LiveVoiceSession.openPersona(gemini, instruction, listOf(PetTools.toolFor(openLimits)), voiceSink()) },
             openReader = { LiveVoiceSession.openReader(gemini, voiceSink()) },
             clips = object : TurnClips {
                 override fun filler(category: FillerCategory, language: DriverLanguage) = fillers.filler(category, language)
@@ -195,7 +199,8 @@ class HybridConversationEngine @Inject constructor(
             heardLanguage = { driverLanguage.current },
             recognizerLanguage = { stt.detectedLanguage },
             requestCommand = ::requestCommand,
-            onSaid = { said -> _events.tryEmit(CompanionEvent.Said(said)) }
+            onSaid = { said -> _events.tryEmit(CompanionEvent.Said(said)) },
+            savedPlaceCount = { places.all().size }
         )
 
         fun start(warmPersona: Boolean) {

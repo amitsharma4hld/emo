@@ -50,6 +50,7 @@ import com.amit.emopal.domain.identity.CabinMember
 fun EnrollMemberRoute(
     existingMember: CabinMember?,
     viewModel: EnrollMemberViewModel = hiltViewModel(),
+    onOpenPlans: () -> Unit,
     onDone: () -> Unit
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -62,6 +63,7 @@ fun EnrollMemberRoute(
         onNext = viewModel::proceedToCapture,
         onPhotoCaptured = viewModel::submitPhoto,
         onRejectionShown = viewModel::dismissRejection,
+        onOpenPlans = onOpenPlans,
         onDone = onDone
     )
 }
@@ -76,6 +78,7 @@ fun EnrollMemberScreen(
     onNext: () -> Unit,
     onPhotoCaptured: (String) -> Unit,
     onRejectionShown: () -> Unit,
+    onOpenPlans: () -> Unit,
     onDone: () -> Unit
 ) {
     var showCamera by remember { mutableStateOf(false) }
@@ -101,7 +104,9 @@ fun EnrollMemberScreen(
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding).padding(20.dp)) {
             when (state.step) {
-                EnrollStep.NAME_ENTRY -> NameEntryStep(state, onNameChange, onRelationshipChange, onNext)
+                EnrollStep.NAME_ENTRY ->
+                    if (state.planCap != null) PlanFullStep(state.planCap, onOpenPlans)
+                    else NameEntryStep(state, onNameChange, onRelationshipChange, onNext)
                 EnrollStep.CAPTURE -> CaptureStep(
                     state = state,
                     onTakePhoto = { showCamera = true },
@@ -112,6 +117,13 @@ fun EnrollMemberScreen(
             }
         }
     }
+}
+
+@Composable
+private fun PlanFullStep(cap: Int, onOpenPlans: () -> Unit) {
+    Text("Your plan recognises up to $cap people. See plans to add more.", style = MaterialTheme.typography.titleMedium)
+    Spacer(Modifier.height(20.dp))
+    Button(onClick = onOpenPlans, modifier = Modifier.fillMaxWidth()) { Text("See plans") }
 }
 
 @Composable

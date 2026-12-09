@@ -1,5 +1,6 @@
 package com.amit.emopal.data.ai
 
+import com.amit.emopal.domain.billing.PlanLimits
 import com.amit.emopal.domain.command.PetCommand
 import com.amit.emopal.domain.model.DrivePersona
 import com.amit.emopal.domain.model.Emotion
@@ -422,17 +423,29 @@ object PetTools {
         optionalParameters = listOf("durationMinutes")
     )
 
-    val tool: Tool = Tool.functionDeclarations(
-        listOf(
-            playMusic, playVideo, pauseMedia, nextTrack, playMyUsual, dislikeCurrentSong,
-            takePhoto, showPhoto, recordClip, describeCabin, express, muteMe, watchMe, stopWatching, currentSpeed, playWithMe,
-            identifySelf, rememberFact, reportMood, nameThisCar,
-            startGame, recordRound, endGame, setDriveMode, rememberPreference, forget,
-            navigateTo, findNearby, estimateTrip, showMap, webSearch, closeScreen, savePlace, setReminder,
-            callContact, readMessages, replyToMessage, confirmPhoneAction,
-            setAlarm, setTimer, addCalendarEvent
-        )
+    private val all: List<FunctionDeclaration> = listOf(
+        playMusic, playVideo, pauseMedia, nextTrack, playMyUsual, dislikeCurrentSong,
+        takePhoto, showPhoto, recordClip, describeCabin, express, muteMe, watchMe, stopWatching, currentSpeed, playWithMe,
+        identifySelf, rememberFact, reportMood, nameThisCar,
+        startGame, recordRound, endGame, setDriveMode, rememberPreference, forget,
+        navigateTo, findNearby, estimateTrip, showMap, webSearch, closeScreen, savePlace, setReminder,
+        callContact, readMessages, replyToMessage, confirmPhoneAction,
+        setAlarm, setTimer, addCalendarEvent
     )
+
+    /** Every tool, for engines that aren't plan-aware. */
+    val tool: Tool = Tool.functionDeclarations(all)
+
+    /** What the Free plan can use; the sleepiness watch and its shortcuts are always in. */
+    val FREE_TOOL_NAMES: Set<String> = setOf(
+        "playMusic", "pauseMedia", "nextTrack", "playMyUsual", "navigateTo", "showMap", "closeScreen",
+        "takePhoto", "showPhoto", "express", "muteMe", "watchMe", "stopWatching", "currentSpeed",
+        "identifySelf", "savePlace"
+    )
+
+    /** The tool set a plan may declare to the model. */
+    fun toolFor(limits: PlanLimits): Tool =
+        if (limits.allTools) tool else Tool.functionDeclarations(all.filter { it.name in FREE_TOOL_NAMES })
 
     fun parse(call: FunctionCallPart): PetCommand? {
         fun str(key: String): String? = call.args[key]?.jsonPrimitive?.contentOrNull

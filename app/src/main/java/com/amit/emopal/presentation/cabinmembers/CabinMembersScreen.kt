@@ -54,7 +54,11 @@ private sealed interface EnrollTarget {
 }
 
 @Composable
-fun CabinMembersRoute(viewModel: CabinMembersViewModel = hiltViewModel(), onBack: () -> Unit) {
+fun CabinMembersRoute(
+    viewModel: CabinMembersViewModel = hiltViewModel(),
+    onOpenPlans: () -> Unit,
+    onBack: () -> Unit
+) {
     val members by viewModel.members.collectAsStateWithLifecycle()
     var enrollTarget by remember { mutableStateOf<EnrollTarget?>(null) }
 
@@ -67,8 +71,8 @@ fun CabinMembersRoute(viewModel: CabinMembersViewModel = hiltViewModel(), onBack
             onDelete = viewModel::delete,
             onBack = onBack
         )
-        EnrollTarget.NewMember -> EnrollMemberRoute(existingMember = null, onDone = { enrollTarget = null })
-        is EnrollTarget.AddSamples -> EnrollMemberRoute(existingMember = target.member, onDone = { enrollTarget = null })
+        EnrollTarget.NewMember -> EnrollMemberRoute(existingMember = null, onOpenPlans = onOpenPlans, onDone = { enrollTarget = null })
+        is EnrollTarget.AddSamples -> EnrollMemberRoute(existingMember = target.member, onOpenPlans = onOpenPlans, onDone = { enrollTarget = null })
     }
 }
 

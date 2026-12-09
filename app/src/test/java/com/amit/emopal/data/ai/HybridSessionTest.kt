@@ -78,8 +78,10 @@ class HybridSessionTest {
 
     private class FakeLedger(var today: DayUsage = DayUsage(0, 0, 0, 0.0)) : TurnLedger {
         val records = mutableListOf<Pair<TurnEngine, List<TurnCost>>>()
+        val webAnswers = mutableListOf<Boolean>()
         override fun record(turn: TurnEngine, costs: List<TurnCost>, webAnswer: Boolean) {
             records += turn to costs
+            webAnswers += webAnswer
         }
         override fun today(): DayUsage = today
         override fun monthSpentInr(): Double = today.inr
@@ -319,6 +321,41 @@ class HybridSessionTest {
         val response = toolReply!!.response
         assertEquals(JsonPrimitive("Done."), response["result"])
         assertTrue(response.containsKey("replyIn"))
+    }
+
+    // ── Plan gates ──
+
+    private fun webSearchTurn(): suspend () -> FunctionResponsePart? {
+        var reply: FunctionResponsePart? = null
+        nextPersona = {
+            FakeVoice("persona") { _, onToolCall ->
+                reply = onToolCall(FunctionCallPart("webSearch", JsonObject(mapOf("query" to JsonPrimitive("weather"))), "w1"))
+                LiveReply("Okay.", emptyList(), 100)
+            }
+        }
+        return { reply }
+    }
+
+    @Test
+    fun `a web search over the daily allowance is denied and never reaches the app`() = test {
+        ledger.today = DayUsage(turns = 0, liveTurns = 0, webAnswers = 5, inr = 0.0)
+        val reply = webSearchTurn()
+        runner(Plan.PLUS).run("आज मेरा दिन बहुत खराब निकला।")
+        assertTrue(commands.isEmpty())
+        assertEquals(
+            JsonPrimitive("Daily web answers are used up for today. Tell the driver kindly; they reset at midnight."),
+            reply()!!.response["result"]
+        )
+        assertEquals(listOf(false), ledger.webAnswers)
+    }
+
+    @Test
+    fun `a web search within the allowance runs and is recorded as a web answer`() = test {
+        val reply = webSearchTurn()
+        runner(Plan.PLUS).run("आज मेरा दिन बहुत खराब निकला।")
+        assertEquals(listOf<PetCommand>(PetCommand.WebSearch("weather")), commands)
+        assertEquals(listOf(true), ledger.webAnswers)
+        assertEquals(JsonPrimitive("Done."), reply()!!.response["result"])
     }
 
     // ── Review round 1 ──
