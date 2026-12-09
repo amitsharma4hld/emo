@@ -172,8 +172,25 @@ class GeminiClient @Inject constructor(
         systemInstruction: String,
         tools: List<Tool>? = null,
         policy: GeminiCallPolicy = GeminiCallPolicy(),
-        caller: String = "chat"
-    ): GeminiChat = GeminiChat(this, systemInstruction, tools, policy, caller)
+        caller: String = "chat",
+        chain: List<String> = MODEL_FALLBACKS,
+        /** Turns placed before the conversation (e.g. the session facts), kept out of the system
+         *  instruction so that stays identical across sessions and its cache prefix is shared. */
+        preamble: List<Content> = emptyList()
+    ): GeminiChat = GeminiChat(
+        generate = { contents, chainNow ->
+            generateContentOnChain(
+                contents = contents,
+                systemInstruction = systemInstruction,
+                tools = tools,
+                chain = chainNow,
+                policy = policy,
+                caller = caller
+            )
+        },
+        chain = chain,
+        preamble = preamble
+    )
 
     // ── Gemini Live (native audio over a WebSocket) ───────────────────────────────────────────
 
@@ -419,6 +436,12 @@ class GeminiClient @Inject constructor(
          * - 2.5-flash-lite / 2.0-flash / 2.0-flash-lite all 404 (retired or not served there);
          *   listing them only added dead round trips.
          */
+        /** The command/text engine: thinking off, cheap, cache-friendly. No fallback to a slow model. */
+        val LITE_CHAIN = listOf("gemini-3.5-flash-lite")
+
+        /** Lite first, then a full flash when lite is out of capacity. */
+        val PRIORITY_CHAIN = listOf("gemini-3.5-flash-lite", "gemini-3.8-flash")
+
         val MODEL_FALLBACKS = listOf(
             "gemini-2.5-flash",
             "gemini-3.1-flash-lite",
@@ -474,6 +497,8 @@ class GeminiClient @Inject constructor(
             return when {
                 name.startsWith("gemini-2.0") -> null
                 name.startsWith("gemini-2.5") -> buildJsonObject { put("thinkingBudget", 0) }
+                // 3.5 flash-lite accepts a zero budget (measured 2026-12-09); other 3.x can't.
+                name.startsWith("gemini-3.5-flash-lite") -> buildJsonObject { put("thinkingBudget", 0) }
                 else -> buildJsonObject { put("thinkingLevel", "LOW") }
             }
         }
@@ -823,32 +848,29 @@ class GeminiExhaustedException(message: String, cause: Throwable? = null) : Runt
  * 3.x), so falling to any model in the chain mid-conversation is safe.
  */
 class GeminiChat internal constructor(
-    private val client: GeminiClient,
-    private val systemInstruction: String,
-    private val tools: List<Tool>?,
-    private val policy: GeminiCallPolicy,
-    private val caller: String
+    private val generate: suspend (contents: List<Content>, chain: List<String>) -> Pair<String, GenerateContentResponse>,
+    private var chain: List<String>,
+    preamble: List<Content> = emptyList()
 ) {
-    private val history = mutableListOf<Content>()
-    private var chain: List<String> = GeminiClient.MODEL_FALLBACKS
+    private val history = preamble.toMutableList()
 
     suspend fun send(text: String): GenerateContentResponse = send(content { text(text) })
 
     /** [message] must be role "user" — a plain prompt or a turn of function responses. */
     suspend fun send(message: Content): GenerateContentResponse {
-        val (model, response) = client.generateContentOnChain(
-            contents = history + message,
-            systemInstruction = systemInstruction,
-            tools = tools,
-            chain = chain,
-            policy = policy,
-            caller = caller
-        )
+        val (model, response) = generate(history + message, chain)
         chain = chain.dropWhile { it != model }
         val reply = response.content
         history += message
         if (reply != null) history += reply
         return response
+    }
+
+    /** Seeds an exchange that happened elsewhere (e.g. a command the lite engine handled while
+     *  Live was the conversation) so the next turn sees it. No model call. */
+    fun appendHistory(user: String, model: String) {
+        history += content { text(user) }
+        history += Content("model", listOf(TextPart(model)))
     }
 
     /** Where the history stands now — hand it back to [rollbackTo] to undo everything after. */

@@ -54,6 +54,41 @@ class GeminiWireFormatTest {
         assertNull(thinking("gemini-2.0-flash"))
         assertEquals("0", thinking("gemini-2.5-flash")!!["thinkingBudget"]!!.jsonPrimitive.content)
         assertEquals("LOW", thinking("gemini-3.8-flash")!!["thinkingLevel"]!!.jsonPrimitive.content)
+        assertEquals("0", thinking("gemini-3.5-flash-lite")!!["thinkingBudget"]!!.jsonPrimitive.content)
+        assertNull(thinking("gemini-3.5-flash-lite")!!["thinkingLevel"])
+        assertEquals("LOW", thinking("gemini-3.1-flash-lite")!!["thinkingLevel"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `appended history follows the preamble at the head of the next request`() = kotlinx.coroutines.test.runTest {
+        val sent = mutableListOf<List<Content>>()
+        val chat = GeminiChat(
+            generate = { contents, _ ->
+                sent += contents
+                "m" to GenerateContentResponse.fromJson(
+                    Json.parseToJsonElement(
+                        """{"candidates":[{"content":{"role":"model","parts":[{"text":"ok"}]}}]}"""
+                    ).jsonObject
+                )
+            },
+            chain = GeminiClient.LITE_CHAIN,
+            preamble = listOf(content { text("THIS SESSION notes") })
+        )
+        chat.appendHistory("hi", "hello")
+        chat.send("next")
+        val body = GeminiClient.buildRequestBody("gemini-3.5-flash-lite", sent.single())
+        val turns = body["contents"]!!.jsonArray.map { it.jsonObject }
+        assertEquals(listOf("user", "user", "model", "user"), turns.map { it["role"]!!.jsonPrimitive.content })
+        assertEquals(
+            listOf("THIS SESSION notes", "hi", "hello", "next"),
+            turns.map { it["parts"]!!.jsonArray.single().jsonObject["text"]!!.jsonPrimitive.content }
+        )
+    }
+
+    @Test
+    fun `lite chains`() {
+        assertEquals(listOf("gemini-3.5-flash-lite"), GeminiClient.LITE_CHAIN)
+        assertEquals(listOf("gemini-3.5-flash-lite", "gemini-3.8-flash"), GeminiClient.PRIORITY_CHAIN)
     }
 
     @Test
