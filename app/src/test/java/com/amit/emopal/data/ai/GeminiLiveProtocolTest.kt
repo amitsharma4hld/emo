@@ -154,6 +154,44 @@ class GeminiLiveProtocolTest {
     }
 
     @Test
+    fun `text-voice setup has no mic config, transcribes output, compresses at the given tokens`() {
+        val setup = LiveSetup.buildTextVoice(
+            wireModelName = "gemini-3.8-live",
+            systemInstruction = LiveVoices.READER_INSTRUCTION,
+            tools = emptyList(),
+            voice = "Puck",
+            triggerTokens = LiveVoices.READER_TRIGGER,
+            targetTokens = LiveVoices.READER_TARGET
+        )["setup"]!!.jsonObject
+        assertFalse(setup.containsKey("realtimeInputConfig"))
+        assertFalse(setup.containsKey("inputAudioTranscription"))
+        assertTrue(setup.containsKey("outputAudioTranscription"))
+        assertFalse(setup.containsKey("tools"))
+        val compression = setup["contextWindowCompression"]!!.jsonObject
+        assertEquals(4000, compression["triggerTokens"]!!.jsonPrimitive.int)
+        assertEquals(1000, compression["slidingWindow"]!!.jsonObject["targetTokens"]!!.jsonPrimitive.int)
+        val gen = setup["generationConfig"]!!.jsonObject
+        assertEquals("AUDIO", gen["responseModalities"]!!.jsonArray.single().jsonPrimitive.content)
+        assertEquals("Puck", gen["speechConfig"]!!.jsonObject["voiceConfig"]!!.jsonObject["prebuiltVoiceConfig"]!!.jsonObject["voiceName"]!!.jsonPrimitive.content)
+        assertEquals(
+            LiveVoices.READER_INSTRUCTION,
+            setup["systemInstruction"]!!.jsonObject["parts"]!!.jsonArray.single().jsonObject["text"]!!.jsonPrimitive.content
+        )
+    }
+
+    @Test
+    fun `two-turn text frame carries a user turn then a model turn`() {
+        val content = LiveClientMessages.text("kitna door hai?", "Bas das minute.", turnComplete = false)["clientContent"]!!.jsonObject
+        assertFalse(content["turnComplete"]!!.jsonPrimitive.boolean)
+        val turns = content["turns"]!!.jsonArray.map { it.jsonObject }
+        assertEquals(listOf("user", "model"), turns.map { it["role"]!!.jsonPrimitive.content })
+        assertEquals(
+            listOf("kitna door hai?", "Bas das minute."),
+            turns.map { it["parts"]!!.jsonArray.single().jsonObject["text"]!!.jsonPrimitive.content }
+        )
+    }
+
+    @Test
     fun `pinned live model goes first without duplicates`() {
         val chain = GeminiClient.liveAttempts(GeminiClient.VERTEX_LIVE_ATTEMPTS, "gemini-live-2.5-flash-native-audio")
         assertEquals("gemini-live-2.5-flash-native-audio", chain.first().model)

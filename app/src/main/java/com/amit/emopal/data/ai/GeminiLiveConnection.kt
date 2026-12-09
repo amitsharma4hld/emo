@@ -33,12 +33,12 @@ import okio.ByteString
 class GeminiLiveConnection private constructor(
     /** The bare model id the server accepted (e.g. `gemini-3.8-live`). */
     val model: String
-) {
+) : LiveTransport {
     private val incoming = Channel<LiveServerMessage>(Channel.UNLIMITED)
     private val closedFlag = AtomicBoolean(false)
     private lateinit var socket: WebSocket
 
-    val messages: ReceiveChannel<LiveServerMessage> get() = incoming
+    override val messages: ReceiveChannel<LiveServerMessage> get() = incoming
 
     /** Bytes queued in OkHttp but not yet on the wire. */
     val queuedBytes: Long get() = socket.queueSize()
@@ -50,15 +50,18 @@ class GeminiLiveConnection private constructor(
      *  flush its voice-activity state instead of waiting on audio that isn't coming. */
     fun sendAudioStreamEnd(): Boolean = send(LiveClientMessages.audioStreamEnd())
 
-    fun sendText(text: String, turnComplete: Boolean): Boolean =
+    override fun sendText(text: String, turnComplete: Boolean): Boolean =
         send(LiveClientMessages.text(text, turnComplete))
 
-    fun sendToolResponses(responses: List<FunctionResponsePart>): Boolean =
+    override fun sendText(user: String, model: String, turnComplete: Boolean): Boolean =
+        send(LiveClientMessages.text(user, model, turnComplete))
+
+    override fun sendToolResponses(responses: List<FunctionResponsePart>): Boolean =
         send(LiveClientMessages.toolResponse(responses))
 
     private fun send(message: JsonObject): Boolean = !closedFlag.get() && socket.send(message.toString())
 
-    fun close(reason: String = "client closing") {
+    override fun close(reason: String) {
         if (closedFlag.compareAndSet(false, true)) {
             socket.close(1000, reason.take(100))
             incoming.close()
@@ -145,6 +148,25 @@ class GeminiLiveConnection private constructor(
     }
 }
 
+/**
+ * The part of a Live connection a text-driven session needs: what [LiveVoiceSession] talks to,
+ * so it can be tested without a socket. [GeminiLiveConnection] is the real one.
+ */
+interface LiveTransport {
+    /** Server messages in arrival order; a server close or failure arrives as [LiveServerMessage.Closed]. */
+    val messages: ReceiveChannel<LiveServerMessage>
+
+    /** One user turn. */
+    fun sendText(text: String, turnComplete: Boolean): Boolean
+
+    /** A user turn and the model's answer to it, as history (answered elsewhere, e.g. by the reader). */
+    fun sendText(user: String, model: String, turnComplete: Boolean): Boolean
+
+    fun sendToolResponses(responses: List<FunctionResponsePart>): Boolean
+
+    fun close(reason: String = "client closing")
+}
+
 /** Setup never got an answer: the network (or the proxy) is down, whichever model is asked. */
 class LiveNetworkException(message: String, cause: Throwable? = null) : java.io.IOException(message, cause)
 
@@ -173,6 +195,22 @@ internal object LiveClientMessages {
             })
             put("turnComplete", turnComplete)
         })
+    }
+
+    /** A user turn followed by the model's turn, for history the model didn't produce itself. */
+    fun text(user: String, model: String, turnComplete: Boolean) = buildJsonObject {
+        put("clientContent", buildJsonObject {
+            put("turns", buildJsonArray {
+                add(turn("user", user))
+                add(turn("model", model))
+            })
+            put("turnComplete", turnComplete)
+        })
+    }
+
+    private fun turn(role: String, text: String) = buildJsonObject {
+        put("role", role)
+        put("parts", buildJsonArray { add(buildJsonObject { put("text", text) }) })
     }
 
     fun toolResponse(responses: List<FunctionResponsePart>) = buildJsonObject {

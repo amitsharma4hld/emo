@@ -235,4 +235,40 @@ object LiveSetup {
             })
         })
     }
+
+    /**
+     * Setup for a Live session driven by text (the phone's recogniser hears the driver), that
+     * answers in audio: [LiveVoiceSession]. Same as [build] but with no mic: no
+     * `realtimeInputConfig` and no `inputAudioTranscription`. Output transcription stays on, as
+     * the record of what EMO said. Compression is per session: the reader keeps almost no history.
+     */
+    fun buildTextVoice(
+        wireModelName: String,
+        systemInstruction: String,
+        tools: List<Tool>,
+        voice: String,
+        triggerTokens: Int,
+        targetTokens: Int
+    ): JsonObject = buildJsonObject {
+        put("setup", buildJsonObject {
+            put("model", wireModelName)
+            put("generationConfig", buildJsonObject {
+                put("responseModalities", buildJsonArray { add(kotlinx.serialization.json.JsonPrimitive("AUDIO")) })
+                put("speechConfig", buildJsonObject {
+                    put("voiceConfig", buildJsonObject {
+                        put("prebuiltVoiceConfig", buildJsonObject { put("voiceName", voice) })
+                    })
+                })
+            })
+            put("systemInstruction", buildJsonObject {
+                put("parts", buildJsonArray { add(buildJsonObject { put("text", systemInstruction) }) })
+            })
+            if (tools.isNotEmpty()) put("tools", JsonArray(tools.map { it.toJson() }))
+            put("outputAudioTranscription", JsonObject(emptyMap()))
+            put("contextWindowCompression", buildJsonObject {
+                put("triggerTokens", triggerTokens)
+                put("slidingWindow", buildJsonObject { put("targetTokens", targetTokens) })
+            })
+        })
+    }
 }
