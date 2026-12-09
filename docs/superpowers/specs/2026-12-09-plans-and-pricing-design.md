@@ -14,8 +14,10 @@ private car owners (about 15 turns a day) and commercial drivers (80–200 turns
 - Every plan mixes **Gemini Live** and **3.5-flash-lite (thinking off, prompt cached)**. EMO picks
   per turn: commands go to flash-lite, conversation goes to Live. The user never sees the split,
   and the Live share is tuned after launch from real usage.
-- Flash-lite turns speak in **the same voice as Live (Gemini TTS, "Puck")**, so a switch can't be
-  heard. A short **filler line** ("ठीक है", "देखता हूँ…"), saved as audio on the phone, plays
+- Flash-lite turns speak in **the same voice as Live ("Puck")**, so a switch can't be heard.
+  *Amended 2026-12-09:* measured, Gemini TTS took 2.6–6 s a line, too slow. Instead, a second,
+  minimal Live session reads the reply word for word: first audio in 0.33–0.47 s, about ₹0.10 a
+  line, the same voice. A short **filler line** ("ठीक है", "देखता हूँ…"), saved as audio on the phone, plays
   straight away and covers flash-lite's extra second.
 - **Safety works on every plan, Free included**: the sleepiness watch (on-device camera) and the
   voice shortcuts for it ("नींद आ रही है", "chup ho jao", speed). These run on the phone, not through
