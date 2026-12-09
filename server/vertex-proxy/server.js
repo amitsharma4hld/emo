@@ -163,7 +163,10 @@ async function telemetry(req, res) {
 // Per-plan limit overrides the app merges over its built-in defaults; {} means "use defaults".
 function planLimits() {
   try {
-    return JSON.parse(process.env.PLAN_LIMITS_JSON || "{}");
+    const v = JSON.parse(process.env.PLAN_LIMITS_JSON || "{}");
+    if (v && typeof v === "object" && !Array.isArray(v)) return v;
+    console.error("PLAN_LIMITS_JSON must be a JSON object");
+    return {};
   } catch (e) {
     console.error(`PLAN_LIMITS_JSON is not valid JSON: ${e.message}`);
     return {};
