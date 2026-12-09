@@ -13,6 +13,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.longOrNull
@@ -47,7 +48,7 @@ class RemotePlanLimits(
         return PlanLimits(
             dailyTurns = o.int("dailyTurns") ?: base.dailyTurns,
             liveTurnsPerDay = o.int("liveTurnsPerDay") ?: base.liveTurnsPerDay,
-            monthlyBudgetInr = o["monthlyBudgetInr"]?.jsonPrimitive?.doubleOrNull ?: base.monthlyBudgetInr,
+            monthlyBudgetInr = (o["monthlyBudgetInr"] as? JsonPrimitive)?.doubleOrNull?.coerceAtLeast(0.0) ?: base.monthlyBudgetInr,
             webAnswersPerDay = o.int("webAnswersPerDay") ?: base.webAnswersPerDay,
             cabinMembers = o.int("cabinMembers") ?: base.cabinMembers,
             savedPlaces = o.int("savedPlaces") ?: base.savedPlaces,
@@ -72,8 +73,8 @@ class RemotePlanLimits(
 
     /** A whole number beyond Int range means "unlimited" and clamps to [Int.MAX_VALUE]. */
     private fun JsonObject.int(name: String) =
-        this[name]?.jsonPrimitive?.longOrNull?.coerceIn(0L, Int.MAX_VALUE.toLong())?.toInt()
-    private fun JsonObject.bool(name: String) = this[name]?.jsonPrimitive?.booleanOrNull
+        (this[name] as? JsonPrimitive)?.longOrNull?.coerceIn(0L, Int.MAX_VALUE.toLong())?.toInt()
+    private fun JsonObject.bool(name: String) = (this[name] as? JsonPrimitive)?.booleanOrNull
 
     private companion object {
         const val PREFS = "plan_limits"

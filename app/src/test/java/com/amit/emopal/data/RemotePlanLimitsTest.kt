@@ -38,6 +38,15 @@ class RemotePlanLimitsTest {
     }
 
     @Test
+    fun `object and array valued fields are ignored and never throw`() = runBlocking {
+        body = """{"PLUS":{"dailyTurns":{"a":1},"priority":[true],"monthlyBudgetInr":-5,"liveTurnsPerDay":3}}"""
+        val s = source()
+        s.refresh()
+        assertEquals(PlanDefaults.of(Plan.PLUS).copy(liveTurnsPerDay = 3, monthlyBudgetInr = 0.0), s.limits(Plan.PLUS))
+        assertEquals(3, source().limits(Plan.PLUS).liveTurnsPerDay) // from the persisted cache
+    }
+
+    @Test
     fun `malformed JSON keeps the last cached values`() = runBlocking {
         body = """{"PLUS":{"dailyTurns":41}}"""
         source().refresh()
