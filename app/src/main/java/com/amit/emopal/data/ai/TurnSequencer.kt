@@ -1,6 +1,7 @@
 package com.amit.emopal.data.ai
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -51,10 +52,24 @@ class TurnSequencer(
         run(text)
     }
 
-    /** A safety warning can't wait for the current reply: cut it off and say this now. */
-    suspend fun sendUrgent(text: String) {
-        interrupt()
-        run(text, urgent = true)
+    /**
+     * A safety warning can't wait for the current reply: cut it off and say this next. Returns
+     * as soon as the warning is queued, not when it has been said: the caller's own fallback
+     * timer (the phone says it if EMO hasn't) starts when this returns.
+     *
+     * The warning claims the turn lock before the cut-off turn releases it (the lock is fair), so
+     * speech heard as the mic reopens in that gap queues behind the warning instead of beating it.
+     */
+    fun sendUrgent(text: String) {
+        val cutOff = synchronized(jobs) { jobs.filter { it.isActive } }
+        // Silence first: the warning's own turn clears the barge-in flag when it starts.
+        if (cutOff.isNotEmpty()) stopVoices()
+        // Undispatched: it runs to its first suspension, i.e. takes its place on the lock, here and
+        // before the cut-off turn's cleanup (which reopens the mic) can run.
+        val job = scope.launch(start = CoroutineStart.UNDISPATCHED) { lock.withLock { turn(text, true) } }
+        synchronized(jobs) { jobs += job }
+        job.invokeOnCompletion { synchronized(jobs) { jobs -= job } }
+        cutOff.forEach { it.cancel() }
     }
 
     /** Drops the running turn (and any queued behind it). A no-op between turns. */

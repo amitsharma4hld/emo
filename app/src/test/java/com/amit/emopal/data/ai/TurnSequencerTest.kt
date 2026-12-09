@@ -1,17 +1,21 @@
 package com.amit.emopal.data.ai
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class TurnSequencerTest {
 
     @Test
-    fun `an urgent warning cuts off the running turn and is said at once`() = runTest {
+    fun `an urgent warning cuts off the running turn and is said next`() = runTest {
         val log = mutableListOf<String>()
         val turns = TurnSequencer(
             scope = backgroundScope,
@@ -35,17 +39,66 @@ class TurnSequencerTest {
         launch { turns.run("tell me a long story") }
         runCurrent()
         turns.sendUrgent("[The driver looks drowsy. Warn them now.]")
+        runCurrent()
 
         assertEquals(
             listOf(
                 "start:tell me a long story",
                 "stop",
                 "cut:tell me a long story",
-                "idle",
                 "urgent:[The driver looks drowsy. Warn them now.]"
             ),
             log
         )
+    }
+
+    @Test
+    fun `sendUrgent returns before a slow warning has been said`() = runTest {
+        val said = CompletableDeferred<Unit>()
+        val log = mutableListOf<String>()
+        val turns = TurnSequencer(
+            scope = backgroundScope,
+            turn = { text, _ -> log += "start:$text"; said.await(); log += "done:$text" },
+            fold = {},
+            stopVoices = {},
+            onInterrupted = {}
+        )
+        // A blocking sendUrgent would wait for `said` and time out here (virtual time).
+        withTimeout(1_000) { turns.sendUrgent("[warn]") }
+        runCurrent()
+        assertEquals(listOf("start:[warn]"), log)
+        said.complete(Unit)
+        runCurrent()
+        assertEquals("done:[warn]", log.last())
+    }
+
+    @Test
+    fun `speech heard as the cut-off turn ends waits behind the warning`() = runTest {
+        val log = mutableListOf<String>()
+        lateinit var turns: TurnSequencer
+        // Unconfined: cancelling a turn runs its cleanup inside cancel(), the tightest the
+        // "mic reopens, speech heard" gap can be.
+        val scope = CoroutineScope(backgroundScope.coroutineContext + UnconfinedTestDispatcher(testScheduler))
+        turns = TurnSequencer(
+            scope = scope,
+            turn = { text, urgent ->
+                log += if (urgent) "urgent:$text" else "turn:$text"
+                if (text == "first") {
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        scope.launch { turns.run("heard") }
+                    }
+                }
+            },
+            fold = {},
+            stopVoices = {},
+            onInterrupted = {}
+        )
+        scope.launch { turns.run("first") }
+        turns.sendUrgent("[warn]")
+        runCurrent()
+        assertEquals(listOf("turn:first", "urgent:[warn]", "turn:heard"), log)
     }
 
     @Test
