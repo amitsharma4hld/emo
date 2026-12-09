@@ -1,5 +1,6 @@
 package com.amit.emopal.data.ai
 
+import com.amit.emopal.data.usage.inr
 import com.amit.emopal.domain.metrics.TurnEngine
 import java.util.Base64
 import kotlinx.coroutines.CompletableDeferred
@@ -16,6 +17,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.After
 import org.junit.Test
 
 class LiveVoiceSessionTest {
@@ -72,6 +74,11 @@ class LiveVoiceSessionTest {
         LiveUsage(promptTokens = prompt, responseTokens = audioOut, promptTextTokens = prompt, responseAudioTokens = audioOut)
     )
 
+    private val opened = mutableListOf<LiveVoiceSession>()
+
+    @After
+    fun closeSessions() = opened.forEach { it.close() }
+
     private fun TestScope.session(transport: LiveTransport, sink: VoiceSink, engine: TurnEngine = TurnEngine.LIVE) =
         LiveVoiceSession(
             transport = transport,
@@ -80,7 +87,7 @@ class LiveVoiceSessionTest {
             audioDispatcher = StandardTestDispatcher(testScheduler),
             decodeAudio = { Base64.getDecoder().decode(it) },
             clock = { testScheduler.currentTime }
-        )
+        ).also { opened += it }
 
     private fun call(id: String) = FunctionCallPart("setFace", JsonObject(mapOf("mood" to JsonPrimitive("happy"))), id)
     private fun answer(call: FunctionCallPart) =
@@ -125,7 +132,87 @@ class LiveVoiceSessionTest {
         assertTrue(reply.costs.single().inr > 0.0)
         assertNotNull(reply.firstAudioMs)
         assertArrayEquals(pcm, sink.written.single())
-        s.close()
+    }
+
+    @Test
+    fun `a tool turn's two generations give two costs that sum to the turn`() = runTest {
+        val transport = FakeTransport()
+        transport.onTurn = {
+            transport.deliver(LiveServerMessage.ToolCall(listOf(call("c1"))), usage(prompt = 1_000, audioOut = 0))
+        }
+        transport.onToolResponse = {
+            transport.deliver(
+                LiveServerMessage.Content(audioBase64 = listOf(pcmBase64), outputTranscript = "Ho gaya."),
+                usage(prompt = 1_200, audioOut = 60),
+                LiveServerMessage.Content(turnComplete = true)
+            )
+        }
+        val reply = session(transport, FakeSink()).say("smile") { answer(it) }
+        assertEquals(listOf(1_000, 1_200), reply.costs.map { it.promptTokens })
+        val expected = usage(1_000, 0).usage.inr() + usage(1_200, 60).usage.inr()
+        assertEquals(expected, reply.costs.sumOf { it.inr }, 1e-12)
+    }
+
+    @Test
+    fun `after a barge-in the old reply's tail is not taken for the next turn`() = runTest {
+        val transport = FakeTransport()
+        val sink = FakeSink()
+        val oldPcm = byteArrayOf(9, 9)
+        val newPcm = byteArrayOf(7, 7)
+        var turns = 0
+        transport.onTurn = {
+            turns++
+            if (turns == 1) {
+                transport.deliver(LiveServerMessage.Content(audioBase64 = listOf(pcmBase64), outputTranscript = "Ek baar"))
+            } else {
+                // The old generation's tail, cut off by the new text, then the new answer.
+                transport.deliver(
+                    LiveServerMessage.Content(audioBase64 = listOf(Base64.getEncoder().encodeToString(oldPcm)), outputTranscript = " ki baat"),
+                    LiveServerMessage.Content(interrupted = true),
+                    LiveServerMessage.Content(audioBase64 = listOf(Base64.getEncoder().encodeToString(newPcm)), outputTranscript = "Theek hai."),
+                    LiveServerMessage.Content(turnComplete = true)
+                )
+            }
+        }
+        val s = session(transport, sink)
+        val first = async { s.say("kahani sunao") { answer(it) } }
+        runCurrent()
+        s.stopNow()
+        first.await() // no turnComplete: returns after the stop grace
+        val second = s.say("ruko") { answer(it) }
+        assertEquals("Theek hai.", second.transcript)
+        assertArrayEquals(newPcm, sink.written.last())
+        assertTrue(sink.written.none { it.contentEquals(oldPcm) })
+        assertEquals(0L, second.firstAudioMs)
+    }
+
+    @Test
+    fun `say on a dead session throws at once`() = runTest {
+        val transport = FakeTransport()
+        transport.onTurn = { transport.deliver(LiveServerMessage.Closed(1011, "internal", null)) }
+        val s = session(transport, FakeSink())
+        assertTrue(runCatching { s.say("hi") { answer(it) } }.exceptionOrNull() is LiveNetworkException)
+        transport.texts.clear()
+        assertTrue(runCatching { s.say("again") { answer(it) } }.exceptionOrNull() is LiveNetworkException)
+        assertTrue(transport.texts.isEmpty())
+    }
+
+    @Test
+    fun `a hung tool is answered with an error at its own bound, not failed by the idle timeout`() = runTest {
+        val transport = FakeTransport()
+        transport.onTurn = { transport.deliver(LiveServerMessage.ToolCall(listOf(call("c1")))) }
+        transport.onToolResponse = {
+            transport.deliver(
+                LiveServerMessage.Content(audioBase64 = listOf(pcmBase64), outputTranscript = "Mil gaya."),
+                LiveServerMessage.Content(turnComplete = true)
+            )
+        }
+        val reply = session(transport, FakeSink()).say("search karo") { kotlinx.coroutines.awaitCancellation() }
+        assertEquals("Mil gaya.", reply.transcript)
+        val response = transport.toolResponses.single()
+        assertEquals("c1", response.id)
+        assertTrue(response.toJson().toString().contains("Timed out"))
+        assertTrue(testScheduler.currentTime in LiveVoiceSession.TOOL_TIMEOUT_MS until LiveVoiceSession.IDLE_TIMEOUT_MS)
     }
 
     @Test

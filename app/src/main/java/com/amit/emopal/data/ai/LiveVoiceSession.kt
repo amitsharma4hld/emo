@@ -132,6 +132,13 @@ class LiveVoiceSession(
     private val closed = AtomicBoolean(false)
     @Volatile private var dead = false
     private var toolSeq = 0
+    /**
+     * The last turn ended on our side (stop grace expired, or gave up waiting for a tool's spoken
+     * answer) without the server ending it: its tail may still arrive. The next turn drops
+     * Content and tool calls up to and including the first turnComplete/interrupted (the new
+     * text interrupts the old generation), keeping only usage.
+     */
+    private var previousTurnOpen = false
 
     init {
         scope.launch { for (message in transport.messages) inbox.trySend(Event.Server(message)) }
@@ -155,7 +162,8 @@ class LiveVoiceSession(
      * for the spoken answer, up to [TOOL_REPLY_WAIT_MS] of quiet.
      *
      * @throws LiveNetworkException if the socket closes before the turn ends, or the server goes
-     *   quiet for [IDLE_TIMEOUT_MS]. The session is unusable after that.
+     *   quiet for [IDLE_TIMEOUT_MS] while no tool is running. The session is unusable after that.
+     *   Tools are bounded by [TOOL_TIMEOUT_MS] each (answered with an error past that).
      */
     suspend fun say(
         text: String,
@@ -173,6 +181,8 @@ class LiveVoiceSession(
             dead = true
             throw LiveNetworkException("Live session is closed")
         }
+        var discardingOldTurn = previousTurnOpen
+        previousTurnOpen = false
         coroutineScope {
             val toolJobs = HashMap<String, Job>()
             var responseSent = false
@@ -184,13 +194,19 @@ class LiveVoiceSession(
                 val timeout = when {
                     stopped -> (stopDeadline - clock()).coerceAtLeast(0)
                     waitingForToolReply -> TOOL_REPLY_WAIT_MS
+                    // A running tool is bounded by TOOL_TIMEOUT_MS itself; the server is quiet meanwhile.
+                    toolJobs.isNotEmpty() -> Long.MAX_VALUE
                     else -> IDLE_TIMEOUT_MS
                 }
                 val received = withTimeoutOrNull(timeout) { inbox.receiveCatching() }
                 if (received == null) {
-                    if (stopped) break@turn
+                    if (stopped) {
+                        previousTurnOpen = true
+                        break@turn
+                    }
                     if (waitingForToolReply) {
                         Log.d(TAG, "no spoken answer ${TOOL_REPLY_WAIT_MS}ms after the tool — ending the turn")
+                        previousTurnOpen = true
                         break@turn
                     }
                     dead = true
@@ -211,7 +227,10 @@ class LiveVoiceSession(
                         spokeAfterResponse = false
                     }
                     is Event.Server -> when (val m = event.message) {
-                        is LiveServerMessage.Content -> {
+                        is LiveServerMessage.Content -> if (discardingOldTurn) {
+                            // The previous turn's tail; its end (or our text interrupting it) closes it.
+                            if (m.turnComplete || m.interrupted) discardingOldTurn = false
+                        } else {
                             if (!stopped && m.audioBase64.isNotEmpty()) {
                                 if (firstAudioMs == null) firstAudioMs = clock() - started
                                 if (responseSent) spokeAfterResponse = true
@@ -230,7 +249,7 @@ class LiveVoiceSession(
                                 endPending = true
                             }
                         }
-                        is LiveServerMessage.ToolCall -> if (!stopped) {
+                        is LiveServerMessage.ToolCall -> if (!stopped && !discardingOldTurn) {
                             for (call in m.calls) {
                                 val key = call.id ?: "${call.name}#${toolSeq++}"
                                 toolJobs[key] = launch {
@@ -265,7 +284,7 @@ class LiveVoiceSession(
      * reply (e.g. a turn the reader spoke, so the persona knows it happened). Call between turns:
      * client content sent while the model is talking interrupts it.
      */
-    fun appendContext(user: String, model: String) {
+    suspend fun appendContext(user: String, model: String) = mutex.withLock {
         if (!transport.sendText(user, model, turnComplete = false)) Log.w(TAG, "appendContext: session closed")
     }
 
@@ -315,6 +334,7 @@ class LiveVoiceSession(
             val message = (event as? Event.Server)?.message ?: continue
             when (message) {
                 is LiveServerMessage.Usage -> costs += message.usage.toTurnCost()
+                is LiveServerMessage.Content -> if (message.turnComplete || message.interrupted) previousTurnOpen = false
                 is LiveServerMessage.Closed -> {
                     dead = true
                     Log.w(TAG, "Live closed between turns: ${message.code} ${message.reason}")
@@ -329,7 +349,10 @@ class LiveVoiceSession(
         call: FunctionCallPart,
         onToolCall: suspend (FunctionCallPart) -> FunctionResponsePart
     ): FunctionResponsePart = try {
-        onToolCall(call)
+        withTimeoutOrNull(TOOL_TIMEOUT_MS) { onToolCall(call) } ?: run {
+            Log.w(TAG, "tool ${call.name} timed out")
+            FunctionResponsePart(call.name, JsonObject(mapOf("error" to JsonPrimitive("Timed out"))), call.id)
+        }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -353,8 +376,10 @@ class LiveVoiceSession(
         const val TOOL_REPLY_WAIT_MS = 6_000L
         /** After [stopNow], how long to wait for the server to end the cut-off turn. */
         const val STOP_GRACE_MS = 1_500L
-        /** No message at all for this long mid-turn: the connection is gone. Above a tool's own 15 s bound. */
+        /** No message at all for this long mid-turn, with no tool running: the connection is gone. */
         const val IDLE_TIMEOUT_MS = 20_000L
+        /** One tool call's bound, as in the mic-driven engine. */
+        const val TOOL_TIMEOUT_MS = 15_000L
         private const val POLL_MS = 20L
 
         private val TAGS = Regex("""\[[^\]\n]*]|<[^>\n]*>|\{[^}\n]*}""")
