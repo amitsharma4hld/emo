@@ -130,11 +130,23 @@ class HomeViewModel @Inject constructor(
     private val navigation: com.amit.emopal.domain.ports.NavigationLauncher,
     private val driverLanguage: com.amit.emopal.domain.service.DriverLanguageTracker,
     @ApplicationContext private val context: Context,
-    liveMetrics: com.amit.emopal.data.ai.LiveMetricsRecorder
+    liveMetrics: com.amit.emopal.data.ai.LiveMetricsRecorder,
+    entitlements: com.amit.emopal.domain.ports.Entitlements,
+    private val planLimits: com.amit.emopal.domain.billing.PlanLimitsSource,
+    private val turnLedger: com.amit.emopal.domain.ports.TurnLedger
 ) : ViewModel() {
 
     /** Gemini Live timing numbers for the debug readout (see LiveTimingHud). */
     val liveHud: StateFlow<com.amit.emopal.data.ai.LiveHud?> = liveMetrics.hud
+
+    private val cappedRefresh = MutableStateFlow(0)
+
+    /** Today's conversations are used up on the current plan. Re-read after each turn and on resume, not polled. */
+    val capped: StateFlow<Boolean> = combine(entitlements.plan, cappedRefresh) { plan, _ ->
+        turnLedger.today().turns >= planLimits.limits(plan).dailyTurns
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    fun refreshCapped() { cappedRefresh.value += 1 }
 
     /** Ephemeral, UI-only state: a toast message and a one-shot animation cue. */
     private val transient = MutableStateFlow(TransientState())
@@ -1032,7 +1044,7 @@ class HomeViewModel @Inject constructor(
             }
             is CompanionEvent.Failed ->
                 endTalking(message = "Session ended — say \"Hey EMO\" to reconnect.")
-            CompanionEvent.Idle -> Unit
+            CompanionEvent.Idle -> refreshCapped()
             CompanionEvent.Dismissed -> endTalking()
         }
     }

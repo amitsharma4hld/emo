@@ -41,7 +41,8 @@ fun SettingsRoute(
     onBack: () -> Unit,
     onOpenMemory: () -> Unit = {},
     onOpenCabinMembers: () -> Unit = {},
-    onOpenUsage: () -> Unit = {}
+    onOpenUsage: () -> Unit = {},
+    onOpenPlans: () -> Unit = {}
 ) {
     var enabled by remember { mutableStateOf(viewModel.autoLaunchEnabled()) }
     var delaySeconds by remember { mutableStateOf(viewModel.autoLaunchDelaySeconds()) }
@@ -83,6 +84,7 @@ fun SettingsRoute(
         onOpenMemory = onOpenMemory,
         onOpenCabinMembers = onOpenCabinMembers,
         onOpenUsage = onOpenUsage,
+        onOpenPlans = onOpenPlans,
         onBack = onBack
     )
 }
@@ -106,6 +108,7 @@ fun SettingsScreen(
     onOpenMemory: () -> Unit,
     onOpenCabinMembers: () -> Unit,
     onOpenUsage: () -> Unit,
+    onOpenPlans: () -> Unit,
     onBack: () -> Unit,
     planOverride: Plan? = null,
     onPlanOverrideChange: (Plan?) -> Unit = {}
@@ -259,6 +262,23 @@ fun SettingsScreen(
                     )
                 }
                 TextButton(onClick = onOpenMemory) { Text("Open") }
+            }
+
+            Spacer(Modifier.height(20.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Plans", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        "See what each plan includes and change yours.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+                TextButton(onClick = onOpenPlans) { Text("Open") }
             }
 
             Spacer(Modifier.height(20.dp))

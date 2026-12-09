@@ -18,6 +18,8 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.TextButton
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -78,13 +80,17 @@ fun HomeRoute(
     viewModel: HomeViewModel = hiltViewModel(),
     externalOpener: String? = null,
     onExternalOpenerConsumed: () -> Unit = {},
-    onOpenSettings: () -> Unit = {}
+    onOpenSettings: () -> Unit = {},
+    onOpenPlans: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     // Covers the first-launch race: permissions aren't granted yet when the ViewModel is first
     // created, but answering the system prompt resumes this screen right after — that's the
     // actual moment a just-granted permission is safe to act on.
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.ensureListening() }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        viewModel.ensureListening()
+        viewModel.refreshCapped()
+    }
     LaunchedEffect(externalOpener) {
         if (externalOpener != null) {
             viewModel.openFromNotification(externalOpener)
@@ -122,8 +128,15 @@ fun HomeRoute(
         }
     }
     val liveHud by viewModel.liveHud.collectAsStateWithLifecycle()
+    val capped by viewModel.capped.collectAsStateWithLifecycle()
     Box(modifier = Modifier.fillMaxSize()) {
-        HomeScreen(state = state, onIntent = viewModel::onIntent, onOpenSettings = onOpenSettings)
+        HomeScreen(
+            state = state,
+            onIntent = viewModel::onIntent,
+            onOpenSettings = onOpenSettings,
+            capped = capped,
+            onOpenPlans = onOpenPlans
+        )
         if (com.amit.emopal.BuildConfig.DEBUG) {
             liveHud?.let { LiveTimingHud(it, Modifier.align(Alignment.TopStart)) }
         }
@@ -131,7 +144,13 @@ fun HomeRoute(
 }
 
 @Composable
-fun HomeScreen(state: HomeUiState, onIntent: (HomeIntent) -> Unit, onOpenSettings: () -> Unit = {}) {
+fun HomeScreen(
+    state: HomeUiState,
+    onIntent: (HomeIntent) -> Unit,
+    onOpenSettings: () -> Unit = {},
+    capped: Boolean = false,
+    onOpenPlans: () -> Unit = {}
+) {
     val snackbarHostState = remember { SnackbarHostState() }
 
     // Without this, Back while a card is up exits the screen entirely instead of just
@@ -181,6 +200,11 @@ fun HomeScreen(state: HomeUiState, onIntent: (HomeIntent) -> Unit, onOpenSetting
                                 .padding(4.dp)
                         )
                     }
+                }
+
+                if (capped && !moving) {
+                    CappedBanner(onOpenPlans)
+                    Spacer(Modifier.height(8.dp))
                 }
 
                 Text(
@@ -340,4 +364,24 @@ private fun Mood.caption(name: String): String = when (this) {
     Mood.BORED -> "It's been quiet in here…"
     Mood.SLEEPY -> "$name is getting sleepy."
     Mood.ASLEEP -> "Zzz… tap to wake $name."
+}
+
+/** Shown when today's conversations are used up; safety, music and navigation keep working. */
+@Composable
+private fun CappedBanner(onOpenPlans: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp))
+            .padding(start = 14.dp, top = 6.dp, bottom = 6.dp, end = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "Today's chats are used up. Music, directions and the sleepiness watch still work.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f)
+        )
+        TextButton(onClick = onOpenPlans) { Text("See plans") }
+    }
 }

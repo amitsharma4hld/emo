@@ -81,11 +81,13 @@ class MainActivity : ComponentActivity() {
                 var showMemory by remember { mutableStateOf(false) }
                 var showCabinMembers by remember { mutableStateOf(false) }
                 var showUsage by remember { mutableStateOf(false) }
+                var showPlans by remember { mutableStateOf(false) }
                 when {
                     isCoverScreen -> CoverHomeRoute()
+                    showPlans -> com.amit.emopal.presentation.plans.PlansRoute(onBack = { showPlans = false })
                     showMemory -> MemoryRoute(onBack = { showMemory = false })
                     showCabinMembers -> CabinMembersRoute(
-                        onOpenPlans = { /* Task 11 wires the Plans route */ },
+                        onOpenPlans = { showPlans = true },
                         onBack = { showCabinMembers = false }
                     )
                     showUsage -> com.amit.emopal.presentation.usage.UsageRoute(onBack = { showUsage = false })
@@ -93,12 +95,14 @@ class MainActivity : ComponentActivity() {
                         onBack = { showSettings = false },
                         onOpenMemory = { showMemory = true },
                         onOpenCabinMembers = { showCabinMembers = true },
-                        onOpenUsage = { showUsage = true }
+                        onOpenUsage = { showUsage = true },
+                        onOpenPlans = { showPlans = true }
                     )
                     else -> HomeRoute(
                         externalOpener = opener,
                         onExternalOpenerConsumed = { pendingOpener.value = null },
-                        onOpenSettings = { showSettings = true }
+                        onOpenSettings = { showSettings = true },
+                        onOpenPlans = { showPlans = true }
                     )
                 }
             }
