@@ -44,7 +44,7 @@ import kotlinx.serialization.json.JsonPrimitive
 /**
  * Cloud path, primary: Gemini Live native audio, one WebSocket, Gemini's own voice both ways.
  * This replaces the three-hop STT → Gemini text → ElevenLabs pipeline
- * ([GeminiTextConversationEngine], now the fallback) as the judges asked.
+ * (the text engine, since replaced by [HybridConversationEngine]) as the judges asked.
  *
  * **Why it's back, and why the old bug shouldn't be.** The first Live engine (removed 2026-10-09,
  * copy in `_to_delete/`) ran on Firebase's `startAudioConversation()`, which logged "tool

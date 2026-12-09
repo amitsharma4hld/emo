@@ -28,15 +28,18 @@ val useVertexAi: Boolean = truthy("GOOGLE_GENAI_USE_VERTEXAI") || truthy("GOOGLE
 // and a revocable app key that can do nothing but call generateContent through the proxy.
 val vertexProxyUrl: String = localProperties.getProperty("VERTEX_PROXY_URL", "").trim().trimEnd('/')
 val vertexProxyKey: String = localProperties.getProperty("VERTEX_PROXY_KEY", "").trim()
-// EMO's voice (ElevenLabsSpeech). Blank key = platform TTS only.
+// ElevenLabsSpeech: no longer on the conversation path (the hybrid engine speaks in the Live voice).
 val elevenLabsApiKey: String = localProperties.getProperty("ELEVENLABS_API_KEY", "")
 val elevenLabsVoiceId: String = localProperties.getProperty("ELEVENLABS_VOICE_ID", "")
-// Gemini Live native audio (GeminiLiveConversationEngine). On unless GEMINI_LIVE=false; the
-// text engine is the automatic fallback either way. GEMINI_LIVE_MODEL pins one model id ahead of
+// Gemini Live native audio (GeminiLiveConversationEngine, used with EMO_ENGINE=live). On unless
+// GEMINI_LIVE=false; the hybrid engine is the automatic fallback either way. GEMINI_LIVE_MODEL pins one model id ahead of
 // the built-in chain; GEMINI_LIVE_VOICE picks the prebuilt voice (keep it a male voice: PersonaPrompt uses masculine Hindi forms).
 val geminiLiveEnabled: Boolean = localProperties.getProperty("GEMINI_LIVE", "true").trim().lowercase() !in setOf("0", "false", "no", "off")
 val geminiLiveModel: String = localProperties.getProperty("GEMINI_LIVE_MODEL", "").trim()
 val geminiLiveVoice: String = localProperties.getProperty("GEMINI_LIVE_VOICE", "Puck").trim()
+// Which cloud engine opens a conversation: "hybrid" (default; per-turn flash-lite / Live behind
+// one voice) or "live" (the mic-driven Live engine first, for debugging).
+val emoEngine: String = localProperties.getProperty("EMO_ENGINE", "hybrid").trim().lowercase().ifEmpty { "hybrid" }
 
 android {
     namespace = "com.amit.emopal"
@@ -60,6 +63,7 @@ android {
         buildConfigField("boolean", "GEMINI_LIVE", "$geminiLiveEnabled")
         buildConfigField("String", "GEMINI_LIVE_MODEL", "\"$geminiLiveModel\"")
         buildConfigField("String", "GEMINI_LIVE_VOICE", "\"$geminiLiveVoice\"")
+        buildConfigField("String", "EMO_ENGINE", "\"$emoEngine\"")
 
         // sherpa-onnx ships all four ABIs (~120MB uncompressed); every real device we target
         // is arm64, so the other three are pure APK bloat.

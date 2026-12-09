@@ -43,7 +43,7 @@ class AndroidSpeechOutput @Inject constructor(
      *  in flight. Before this, `say()` returned the instant `speak()` was *called*, not when
      *  speech actually finished — harmless for a fire-and-forget safety line, but it meant nothing
      *  in this app could reliably sequence "say X, then do Y once X is actually done," which is
-     *  exactly what [com.amit.emopal.data.ai.GeminiTextConversationEngine] needs: reopening the mic
+     *  exactly what [com.amit.emopal.data.ai.HybridConversationEngine] needs: reopening the mic
      *  before EMO's own reply finishes speaking means the mic can hear EMO's own voice. */
     private val waiting = ConcurrentHashMap<String, Continuation<Unit>>()
 

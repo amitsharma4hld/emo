@@ -25,6 +25,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
@@ -79,6 +81,19 @@ class LiveMetricsRecorder @Inject constructor(
 
     fun startSession(model: String, route: String, echoCancelling: Boolean, driving: Boolean) =
         Session(model, route, echoCancelling, driving)
+
+    /**
+     * A session row built by another engine (the hybrid engine) to fleet telemetry, with this
+     * install's id and the app version added. Not written to the Live-only CSV or usage log.
+     */
+    fun sendSessionRow(row: JsonObject) {
+        val full = JsonObject(row + mapOf("install_id" to JsonPrimitive(installId), "app_version" to JsonPrimitive(BuildConfig.VERSION_NAME)))
+        Log.i(TAG, "session ${row["session_id"]}: $full")
+        io.launch {
+            val stored = gemini.postTelemetry(full)
+            Log.d(TAG, "telemetry ${if (stored) "sent" else "not sent (no proxy or failed)"}")
+        }
+    }
 
     inner class Session internal constructor(
         val model: String,

@@ -8,7 +8,7 @@ package com.amit.emopal.domain.model
  *
  * [tag] is the IETF BCP-47 code passed both to the platform recognizer/TTS and to Gemini's own
  * `speechConfig.languageCode` for its native voice — one setting
- * drives every language-aware call in [com.amit.emopal.data.ai.GeminiTextConversationEngine].
+ * drives every language-aware call in [com.amit.emopal.data.ai.HybridConversationEngine].
  */
 enum class ConversationLanguage(val tag: String, val label: String) {
     HINDI("hi-IN", "Hindi"),

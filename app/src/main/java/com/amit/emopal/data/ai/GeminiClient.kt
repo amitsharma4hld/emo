@@ -202,7 +202,7 @@ class GeminiClient @Inject constructor(
      * turn, and returns the first connection whose setup the server accepted. A model the backend
      * doesn't serve fails as a closed socket during setup, not a clear error, so that's treated
      * like the REST chain treats a 404: try the next one. [GeminiLiveUnavailableException] once
-     * every attempt has failed, which the router turns into a fallback to the text engine.
+     * every attempt has failed, which the router turns into a fallback to the hybrid engine.
      *
      * [resumeModel] pins a reconnect to the model the session was already on: a resumption
      * handle is only valid for the model that issued it.
@@ -833,7 +833,7 @@ class LiveEndpoint(
     val wireModelName: (String) -> String
 )
 
-/** No Live model could be reached: the router falls back to the text engine. */
+/** No Live model could be reached: the router falls back to the hybrid engine. */
 class GeminiLiveUnavailableException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
 
 /** No usable key / mode in local.properties. Not retriable: no model can fix configuration. */

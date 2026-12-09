@@ -43,7 +43,7 @@ class OpenCompanionSessionUseCase @Inject constructor(
                 // User-set from Settings — see ConversationLanguage's own doc for why this has to
                 // be a fixed choice rather than auto-detected per turn. Live's own audio
                 // understanding was multilingual regardless of this value, but
-                // GeminiTextConversationEngine's platform SpeechRecognizer needs a real locale
+                // HybridConversationEngine's platform SpeechRecognizer needs a real locale
                 // hint to transcribe correctly.
                 language = proactiveState.conversationLanguage().tag,
                 persona = personaController.current(),

@@ -42,6 +42,14 @@ object LiveVoices {
     const val READER_TARGET = 1_000
 }
 
+/** What the hybrid engine uses of a Live voice session; [LiveVoiceSession] in the app. */
+interface SpokenTurns {
+    suspend fun say(text: String, onToolCall: suspend (FunctionCallPart) -> FunctionResponsePart): LiveReply
+    suspend fun appendContext(user: String, model: String)
+    fun stopNow()
+    fun close()
+}
+
 /** Where a session's 24 kHz 16-bit mono PCM goes: the speaker, or a recorder (filler clips). */
 interface VoiceSink {
     /** Blocking: called from the session's audio thread, may pace the stream. */
@@ -115,7 +123,7 @@ class LiveVoiceSession(
     private val decodeAudio: (String) -> ByteArray = { Base64.decode(it, Base64.DEFAULT) },
     /** Monotonic milliseconds. */
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 }
-) {
+) : SpokenTurns {
     private sealed interface Event {
         class Server(val message: LiveServerMessage) : Event
         class ToolDone(val key: String, val response: FunctionResponsePart) : Event
@@ -165,7 +173,7 @@ class LiveVoiceSession(
      *   quiet for [IDLE_TIMEOUT_MS] while no tool is running. The session is unusable after that.
      *   Tools are bounded by [TOOL_TIMEOUT_MS] each (answered with an error past that).
      */
-    suspend fun say(
+    override suspend fun say(
         text: String,
         onToolCall: suspend (FunctionCallPart) -> FunctionResponsePart
     ): LiveReply = mutex.withLock {
@@ -284,17 +292,17 @@ class LiveVoiceSession(
      * reply (e.g. a turn the reader spoke, so the persona knows it happened). Call between turns:
      * client content sent while the model is talking interrupts it.
      */
-    suspend fun appendContext(user: String, model: String) = mutex.withLock {
+    override suspend fun appendContext(user: String, model: String): Unit = mutex.withLock {
         if (!transport.sendText(user, model, turnComplete = false)) Log.w(TAG, "appendContext: session closed")
     }
 
     /** Barge-in: silence now, drop queued audio, and let a running [say] return. */
-    fun stopNow() {
+    override fun stopNow() {
         silence()
         inbox.trySend(Event.Stop)
     }
 
-    fun close() {
+    override fun close() {
         if (!closed.compareAndSet(false, true)) return
         dead = true
         silence()

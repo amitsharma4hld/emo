@@ -26,7 +26,7 @@ import kotlinx.coroutines.launch
 /**
  * Platform `SpeechRecognizer`, restarted after every result/error — Android's API is single-shot
  * per `startListening()` call, not continuous, so "listening for as long as this session is open"
- * means re-arming it in a loop. Used only by [com.amit.emopal.data.ai.GeminiTextConversationEngine]:
+ * means re-arming it in a loop. Used only by [com.amit.emopal.data.ai.HybridConversationEngine]:
  * the Live engine does its own speech recognition inside its duplex audio session and never
  * touches this class.
  *
@@ -77,7 +77,7 @@ class AndroidSpeechRecognition @Inject constructor(
 
     /** Call once the app is actually done with a heard utterance (replied, or decided not to) —
      *  NOT automatic after [onResults]. A recognized result doesn't rearm itself: without this,
-     *  the recognizer keeps listening while [com.amit.emopal.data.ai.GeminiTextConversationEngine]
+     *  the recognizer keeps listening while [com.amit.emopal.data.ai.HybridConversationEngine]
      *  is still generating/speaking a reply to the *previous* one, queuing up a backlog of
      *  utterances that then fire off a burst of back-to-back model calls once the first reply
      *  finally finishes — exactly what blew through a 5-request free-tier quota in one go the

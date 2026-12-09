@@ -297,7 +297,7 @@ class HomeViewModel @Inject constructor(
      * Closing a card by hand means "that's enough" — EMO stops talking about it mid-sentence and
      * listens for whatever's next, instead of finishing an answer nobody is looking at any more.
      * With no conversation open (a video hands back to the wake word, see
-     * [com.amit.emopal.data.ai.GeminiTextConversationEngine]), it opens one, listening. Voice
+     * [com.amit.emopal.data.ai.HybridConversationEngine]), it opens one, listening. Voice
      * "close it" doesn't come through here: that's a turn of its own, already answering.
      *
      * Either way it's a short listen, not an open-ended one: if nobody says anything within
