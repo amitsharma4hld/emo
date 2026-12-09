@@ -8,6 +8,7 @@ import com.amit.emopal.domain.billing.PlanLimits
 import com.amit.emopal.domain.billing.PlanLimitsSource
 import com.amit.emopal.domain.ports.Entitlements
 import com.amit.emopal.domain.ports.PlanOffer
+import com.amit.emopal.domain.ports.PurchaseLaunch
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -18,12 +19,22 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+/** The button under a plan card. */
+enum class CardAction {
+    NONE,
+    /** Buy this plan (replacing the one owned, if any). */
+    CHOOSE,
+    /** The current plan, at the billing period the toggle shows. */
+    SWITCH_PERIOD
+}
+
 /** One plan on the Plans screen. [rows] are what the driver gets, in the order the spec lists them. */
 data class PlanCard(
     val plan: Plan,
     val price: String,
     val rows: List<String>,
-    val isCurrent: Boolean = false
+    val isCurrent: Boolean = false,
+    val action: CardAction = CardAction.NONE
 )
 
 data class PlansUiState(
@@ -74,16 +85,26 @@ class PlansViewModel @Inject constructor(
             notice.value = UNAVAILABLE
             return
         }
-        entitlements.launchPurchase(host, offer)
+        viewModelScope.launch {
+            if (entitlements.launchPurchase(host, offer) == PurchaseLaunch.FAILED) notice.value = LAUNCH_FAILED
+        }
     }
 
     private fun card(plan: Plan, current: Plan, isYearly: Boolean, available: List<PlanOffer>): PlanCard {
         val offer = available.firstOrNull { it.plan == plan && it.yearly == isYearly }
+        val action = when {
+            plan == Plan.FREE -> CardAction.NONE
+            plan != current -> CardAction.CHOOSE
+            // Play doesn't say which period a plan is billed at; unknown offers the switch.
+            entitlements.billedYearly == isYearly -> CardAction.NONE
+            else -> CardAction.SWITCH_PERIOD
+        }
         return PlanCard(
             plan = plan,
             price = price(plan, isYearly, offer),
             rows = rows(plan, limitsSource.limits(plan)),
-            isCurrent = plan == current
+            isCurrent = plan == current,
+            action = action
         )
     }
 
@@ -119,14 +140,17 @@ class PlansViewModel @Inject constructor(
             "Games, photo/clip capture, drive personas: ${if (paid) YES else NONE}",
             "Memory (preferences, saved places): $memory",
             "Cabin members recognised: $cabinMembers",
-            "Shift report (sleepiness alerts, drive time, stops): ${if (plan >= Plan.PRO) YES else NONE}",
+            // Not built yet (ruling R11): never sold as present.
+            "Shift report (sleepiness alerts, drive time, stops): ${if (plan >= Plan.PRO) "$YES $COMING_SOON" else NONE}",
             "Priority when EMO is busy: ${if (limits.priority) YES else NONE}",
-            "Early access to new features: ${if (plan == Plan.MAX) YES else NONE}"
+            "Early access to new features: ${if (plan == Plan.MAX) "$YES $COMING_SOON" else NONE}"
         )
     }
 
     private companion object {
         const val UNAVAILABLE = "Not available right now. Try again later."
+        const val LAUNCH_FAILED = "Couldn't open the purchase. Try again later."
+        const val COMING_SOON = "(coming soon)"
         const val YES = "✓"
         const val NONE = "—"
         val FALLBACK_PRICES = mapOf(

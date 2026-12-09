@@ -7,6 +7,8 @@ import com.amit.emopal.domain.billing.PlanLimits
 import com.amit.emopal.domain.billing.PlanLimitsSource
 import com.amit.emopal.domain.ports.Entitlements
 import com.amit.emopal.domain.ports.PlanOffer
+import com.amit.emopal.domain.ports.PurchaseLaunch
+import com.amit.emopal.presentation.plans.CardAction
 import com.amit.emopal.presentation.plans.PlansViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -27,14 +29,22 @@ import org.junit.Test
 class PlansViewModelTest {
     private class FakeEntitlements(
         start: Plan,
-        private val offers: List<PlanOffer>
+        private val offers: List<PlanOffer>,
+        override val billedYearly: Boolean? = null,
+        private val launch: PurchaseLaunch = PurchaseLaunch.OPENED
     ) : Entitlements {
         val current = MutableStateFlow(start)
+        val launched = mutableListOf<PlanOffer>()
         override val plan: StateFlow<Plan> = current
         override suspend fun refresh() = Unit
         override suspend fun products() = offers
-        override fun launchPurchase(activity: Activity, offer: PlanOffer) = error("not under test")
+        override suspend fun launchPurchase(activity: Activity, offer: PlanOffer): PurchaseLaunch {
+            launched += offer
+            return launch
+        }
     }
+
+    private val activity = Activity()
 
     private class FakeLimits(private val override: Map<Plan, PlanLimits> = emptyMap()) : PlanLimitsSource {
         override fun limits(plan: Plan) = override[plan] ?: PlanDefaults.of(plan)
@@ -49,6 +59,8 @@ class PlansViewModelTest {
         offers: List<PlanOffer> = emptyList(),
         limits: PlanLimitsSource = FakeLimits()
     ) = PlansViewModel(FakeEntitlements(plan, offers), limits)
+
+    private fun vm(entitlements: FakeEntitlements) = PlansViewModel(entitlements, FakeLimits())
 
     @Test
     fun `cards come in order free plus pro max`() {
@@ -101,7 +113,8 @@ class PlansViewModelTest {
         val max = vm().uiState.value.cards[3].rows
         assertTrue("Web answers (Google search): unlimited (fair use)" in max)
         assertTrue("Cabin members recognised: unlimited" in max)
-        assertTrue("Early access to new features: ✓" in max)
+        assertTrue("Early access to new features: ✓ (coming soon)" in max)
+        assertTrue("Shift report (sleepiness alerts, drive time, stops): ✓ (coming soon)" in max)
         val plus = vm().uiState.value.cards[1].rows
         assertTrue("Web answers (Google search): 5/day" in plus)
         assertTrue("Shift report (sleepiness alerts, drive time, stops): —" in plus)
@@ -122,6 +135,39 @@ class PlansViewModelTest {
         model.buy(Plan.PLUS) { null }
         assertEquals("Not available right now. Try again later.", model.uiState.value.notice)
         model.noticeShown()
+        assertNull(model.uiState.value.notice)
+    }
+
+    @Test
+    fun `other paid plans can be chosen, and the current one switched to the other billing period`() {
+        val model = vm(FakeEntitlements(Plan.PRO, emptyList(), billedYearly = false))
+        val actions = { model.uiState.value.cards.map { it.action } }
+        assertEquals(listOf(CardAction.NONE, CardAction.CHOOSE, CardAction.NONE, CardAction.CHOOSE), actions())
+        model.setYearly(true)
+        assertEquals(listOf(CardAction.NONE, CardAction.CHOOSE, CardAction.SWITCH_PERIOD, CardAction.CHOOSE), actions())
+    }
+
+    @Test
+    fun `the current plan offers a switch when its billing period isn't known`() {
+        val pro = vm(FakeEntitlements(Plan.PRO, emptyList())).uiState.value.cards[2]
+        assertEquals(CardAction.SWITCH_PERIOD, pro.action)
+    }
+
+    @Test
+    fun `a purchase sheet that fails to open says so`() {
+        val offer = PlanOffer(Plan.PLUS, false, "₹299.00", "t")
+        val entitlements = FakeEntitlements(Plan.FREE, listOf(offer), launch = PurchaseLaunch.FAILED)
+        val model = vm(entitlements)
+        model.buy(Plan.PLUS) { activity }
+        assertEquals(listOf(offer), entitlements.launched)
+        assertEquals("Couldn't open the purchase. Try again later.", model.uiState.value.notice)
+    }
+
+    @Test
+    fun `a purchase the driver cancels shows no notice`() {
+        val offer = PlanOffer(Plan.PLUS, false, "₹299.00", "t")
+        val model = vm(FakeEntitlements(Plan.FREE, listOf(offer), launch = PurchaseLaunch.CANCELLED))
+        model.buy(Plan.PLUS) { activity }
         assertNull(model.uiState.value.notice)
     }
 }

@@ -90,6 +90,10 @@ class HybridConversationEngine @Inject constructor(
 
     override suspend fun open(context: SessionContext): ConversationSession {
         Log.d(TAG, "open()")
+        // Tools, model chain and persona are fixed from the plan for the whole session: read it
+        // fresh if Play answers quickly, else go with the last known plan.
+        withTimeoutOrNull(ENTITLEMENT_REFRESH_MS) { entitlements.refresh() }
+            ?: Log.w(TAG, "plan refresh took over ${ENTITLEMENT_REFRESH_MS}ms, using ${entitlements.plan.value}")
         val plan = entitlements.plan.value
         val limits = planLimits.limits(plan)
         val chain = if (limits.priority) GeminiClient.PRIORITY_CHAIN else GeminiClient.LITE_CHAIN
@@ -344,6 +348,7 @@ class HybridConversationEngine @Inject constructor(
         const val FOLLOW_UP_MS = 10_000L
         const val CALL_TIMEOUT_MS = 15_000L
         const val SPEAKING_EVENT_INTERVAL_MS = 200L
+        const val ENTITLEMENT_REFRESH_MS = 2_000L
         const val RESPONSE_TIMEOUT_MS = 25_000L
         // The whole fallback walk for one turn: the primary's full RESPONSE_TIMEOUT_MS plus a
         // quick try on the next model (PRIORITY_CHAIN).

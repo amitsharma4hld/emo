@@ -7,9 +7,15 @@ import kotlinx.coroutines.flow.StateFlow
 /** A purchasable plan. [formattedPrice] is Play's own string for the user's locale. */
 data class PlanOffer(val plan: Plan, val yearly: Boolean, val formattedPrice: String, val offerToken: String)
 
+/** How [Entitlements.launchPurchase] went: Play's sheet opened, the driver backed out, or it failed. */
+enum class PurchaseLaunch { OPENED, CANCELLED, FAILED }
+
 /** The plan the user is on right now. */
 interface Entitlements {
     val plan: StateFlow<Plan>
+
+    /** Whether the current paid plan is billed yearly; null when not known (or on Free). */
+    val billedYearly: Boolean? get() = null
 
     /** Re-reads the user's Play purchases and updates [plan]. */
     suspend fun refresh()
@@ -17,5 +23,9 @@ interface Entitlements {
     /** What can be bought, with Play-formatted prices. Empty when Play is unavailable. */
     suspend fun products(): List<PlanOffer>
 
-    fun launchPurchase(activity: Activity, offer: PlanOffer)
+    /**
+     * Opens Play's purchase sheet for [offer]. When a plan is already owned this replaces it
+     * (upgrade, downgrade or billing-period switch) rather than buying a second subscription.
+     */
+    suspend fun launchPurchase(activity: Activity, offer: PlanOffer): PurchaseLaunch
 }

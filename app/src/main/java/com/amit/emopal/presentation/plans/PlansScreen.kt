@@ -97,14 +97,14 @@ fun PlansScreen(
                 FilterChip(selected = !state.yearly, onClick = { onYearly(false) }, label = { Text("Monthly") })
                 FilterChip(selected = state.yearly, onClick = { onYearly(true) }, label = { Text("Yearly") })
             }
-            for (card in state.cards) PlanCardView(card, onBuy = { onBuy(card.plan) })
+            for (card in state.cards) PlanCardView(card, state.yearly, onBuy = { onBuy(card.plan) })
             Spacer(Modifier.height(16.dp))
         }
     }
 }
 
 @Composable
-private fun PlanCardView(card: PlanCard, onBuy: () -> Unit) {
+private fun PlanCardView(card: PlanCard, yearly: Boolean, onBuy: () -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = ShellElevated)
@@ -118,9 +118,14 @@ private fun PlanCardView(card: PlanCard, onBuy: () -> Unit) {
             Text(card.plan.tagline(), style = MaterialTheme.typography.bodySmall, color = InkMuted)
             Spacer(Modifier.height(4.dp))
             for (row in card.rows) Text(row, style = MaterialTheme.typography.bodyMedium)
-            if (!card.isCurrent && card.plan != Plan.FREE) {
+            val label = when (card.action) {
+                CardAction.NONE -> null
+                CardAction.CHOOSE -> "Choose ${card.plan.label()}"
+                CardAction.SWITCH_PERIOD -> if (yearly) "Switch to yearly" else "Switch to monthly"
+            }
+            if (label != null) {
                 Spacer(Modifier.height(8.dp))
-                Button(onClick = onBuy, modifier = Modifier.fillMaxWidth()) { Text("Choose ${card.plan.label()}") }
+                Button(onClick = onBuy, modifier = Modifier.fillMaxWidth()) { Text(label) }
             }
         }
     }

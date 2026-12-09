@@ -8,6 +8,7 @@ import com.amit.emopal.BuildConfig
 import com.amit.emopal.domain.billing.Plan
 import com.amit.emopal.domain.ports.Entitlements
 import com.amit.emopal.domain.ports.PlanOffer
+import com.amit.emopal.domain.ports.PurchaseLaunch
 import com.android.billingclient.api.AcknowledgePurchaseParams
 import com.android.billingclient.api.BillingClient
 import com.android.billingclient.api.BillingClientStateListener
@@ -25,6 +26,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.coroutines.resume
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -37,6 +39,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * [Entitlements] from the user's Google Play subscriptions. The decision lives in [planFor]; this is
@@ -53,10 +56,11 @@ class PlayBillingEntitlements @Inject constructor(
     private val connectLock = Mutex()
     private val refreshLock = Mutex()
 
-    private val playPlan = MutableStateFlow(
-        // Cold start: whatever was cached holds for the 72 h grace until the first refresh answers.
-        planFor(emptyList(), cachedPlan(), cachedAt(), System.currentTimeMillis(), refreshFailed = true)
-    )
+    /** Cold start: the last plan Play granted, until a refresh answers (the 72 h grace is for failed ones). */
+    private val playPlan = MutableStateFlow(initialPlan(cachedPlan()))
+
+    /** The offer whose purchase sheet is open, to remember its billing period once bought. */
+    @Volatile private var pendingOffer: PlanOffer? = null
 
     override val plan: StateFlow<Plan> = combine(playPlan, debugOverride.override) { play, override ->
         if (BuildConfig.DEBUG && override != null) override else play
@@ -68,10 +72,18 @@ class PlayBillingEntitlements @Inject constructor(
         .enableAutoServiceReconnection()
         .build()
 
+    override val billedYearly: Boolean?
+        get() = prefs.getString(KEY_PERIOD_PLAN, null)
+            ?.takeIf { it == playPlan.value.name && playPlan.value != Plan.FREE }
+            ?.let { prefs.getBoolean(KEY_PERIOD_YEARLY, false) }
+
     override suspend fun refresh() = refreshLock.withLock {
         val now = System.currentTimeMillis()
         val subs = try {
             queryOwned()
+        } catch (e: CancellationException) {
+            // A caller's timeout, not Play being unreachable: keep the plan as it is.
+            throw e
         } catch (e: Exception) {
             Log.w(TAG, "Play purchases unavailable: ${e.message}")
             null
@@ -96,7 +108,8 @@ class PlayBillingEntitlements @Inject constructor(
         if (result.billingResult.responseCode != BillingClient.BillingResponseCode.OK) return emptyList()
         return result.productDetailsList.orEmpty().flatMap { details ->
             val plan = PRODUCT_PLAN[details.productId] ?: return@flatMap emptyList()
-            details.subscriptionOfferDetails.orEmpty().mapNotNull { offer ->
+            // Base plans only: a promotional offer (offerId set) would show its own intro price.
+            details.subscriptionOfferDetails.orEmpty().filter { it.offerId == null }.mapNotNull { offer ->
                 val yearly = when (offer.basePlanId) {
                     "monthly" -> false
                     "yearly" -> true
@@ -108,28 +121,65 @@ class PlayBillingEntitlements @Inject constructor(
         }
     }
 
-    override fun launchPurchase(activity: Activity, offer: PlanOffer) {
-        scope.launch {
-            if (!connect()) return@launch
-            val productId = PRODUCT_PLAN.entries.firstOrNull { it.value == offer.plan }?.key ?: return@launch
-            val params = QueryProductDetailsParams.newBuilder()
-                .setProductList(listOf(
-                    QueryProductDetailsParams.Product.newBuilder()
-                        .setProductId(productId).setProductType(BillingClient.ProductType.SUBS).build()
-                )).build()
-            val details = client.queryProductDetails(params).productDetailsList?.firstOrNull() ?: return@launch
-            val flow = BillingFlowParams.newBuilder()
-                .setProductDetailsParamsList(listOf(
-                    BillingFlowParams.ProductDetailsParams.newBuilder()
-                        .setProductDetails(details).setOfferToken(offer.offerToken).build()
-                )).build()
-            // The billing flow must be launched on the main thread.
-            kotlinx.coroutines.withContext(Dispatchers.Main) { client.launchBillingFlow(activity, flow) }
+    override suspend fun launchPurchase(activity: Activity, offer: PlanOffer): PurchaseLaunch {
+        if (!connect()) return PurchaseLaunch.FAILED
+        val productId = PRODUCT_PLAN.entries.firstOrNull { it.value == offer.plan }?.key ?: return PurchaseLaunch.FAILED
+        val params = QueryProductDetailsParams.newBuilder()
+            .setProductList(listOf(
+                QueryProductDetailsParams.Product.newBuilder()
+                    .setProductId(productId).setProductType(BillingClient.ProductType.SUBS).build()
+            )).build()
+        val query = client.queryProductDetails(params)
+        if (query.billingResult.responseCode != BillingClient.BillingResponseCode.OK) {
+            Log.w(TAG, "product details ${query.billingResult.responseCode}: ${query.billingResult.debugMessage}")
+            return PurchaseLaunch.FAILED
+        }
+        val details = query.productDetailsList?.firstOrNull() ?: return PurchaseLaunch.FAILED
+        // What's owned now, read fresh: a plan change must replace it, not add a second subscription.
+        val owned = try {
+            activeSub(queryOwned())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "can't read owned subscriptions before a purchase: ${e.message}")
+            return PurchaseLaunch.FAILED
+        }
+        val flow = BillingFlowParams.newBuilder()
+            .setProductDetailsParamsList(listOf(
+                BillingFlowParams.ProductDetailsParams.newBuilder()
+                    .setProductDetails(details).setOfferToken(offer.offerToken).build()
+            ))
+        if (owned != null) {
+            val from = PRODUCT_PLAN.getValue(owned.productId)
+            flow.setSubscriptionUpdateParams(
+                BillingFlowParams.SubscriptionUpdateParams.newBuilder()
+                    .setOldPurchaseToken(owned.token)
+                    .setSubscriptionReplacementMode(replacementMode(from, billedYearly, offer.plan, offer.yearly))
+                    .build()
+            )
+        }
+        pendingOffer = offer
+        // The billing flow must be launched on the main thread.
+        val result = withContext(Dispatchers.Main) { client.launchBillingFlow(activity, flow.build()) }
+        return when (result.responseCode) {
+            BillingClient.BillingResponseCode.OK -> PurchaseLaunch.OPENED
+            BillingClient.BillingResponseCode.USER_CANCELED -> PurchaseLaunch.CANCELLED
+            else -> {
+                Log.w(TAG, "launchBillingFlow ${result.responseCode}: ${result.debugMessage}")
+                PurchaseLaunch.FAILED
+            }
         }
     }
 
     private fun onPurchasesUpdated(result: BillingResult, purchases: List<Purchase>?) {
         if (result.responseCode == BillingClient.BillingResponseCode.OK && purchases != null) {
+            pendingOffer?.let { offer ->
+                val productId = PRODUCT_PLAN.entries.firstOrNull { it.value == offer.plan }?.key
+                if (purchases.any { productId in it.products }) {
+                    prefs.edit().putString(KEY_PERIOD_PLAN, offer.plan.name).putBoolean(KEY_PERIOD_YEARLY, offer.yearly).apply()
+                }
+            }
+            pendingOffer = null
             scope.launch {
                 purchases.forEach { acknowledgeIfNeeded(it) }
                 refresh()
@@ -153,7 +203,7 @@ class PlayBillingEntitlements @Inject constructor(
         }
         return result.purchasesList.flatMap { purchase ->
             acknowledgeIfNeeded(purchase)
-            purchase.products.map { OwnedSub(it, purchase.purchaseState, purchase.isAcknowledged) }
+            purchase.products.map { OwnedSub(it, purchase.purchaseState, purchase.isAcknowledged, purchase.purchaseToken) }
         }
     }
 
@@ -183,5 +233,8 @@ class PlayBillingEntitlements @Inject constructor(
         const val PREFS = "play_entitlements"
         const val KEY_PLAN = "plan"
         const val KEY_AT = "cached_at"
+        /** The plan and billing period last bought through this app (Play's purchase doesn't say the period). */
+        const val KEY_PERIOD_PLAN = "period_plan"
+        const val KEY_PERIOD_YEARLY = "period_yearly"
     }
 }

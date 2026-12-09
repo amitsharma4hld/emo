@@ -22,10 +22,13 @@ import com.amit.emopal.presentation.home.HomeRoute
 import com.amit.emopal.presentation.memory.MemoryRoute
 import com.amit.emopal.presentation.settings.SettingsRoute
 import com.amit.emopal.presentation.theme.EmoPalTheme
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.amit.emopal.domain.ports.Entitlements
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @AndroidEntryPoint
@@ -37,14 +40,18 @@ class MainActivity : ComponentActivity() {
      *  way a cold start does — see [com.amit.emopal.service.ProactiveNudgeWorker]. */
     private var pendingOpener = mutableStateOf<String?>(null)
 
-    override fun onResume() {
-        super.onResume()
-        lifecycleScope.launch { entitlements.refresh() }
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // On every resume, then every 6 h while resumed (a long drive keeps the app in front).
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                while (true) {
+                    entitlements.refresh()
+                    delay(ENTITLEMENT_REFRESH_INTERVAL_MS)
+                }
+            }
+        }
         pendingOpener.value = intent.getStringExtra(EXTRA_OPENER)
         com.amit.emopal.data.vehicle.DebugDriveOverride.set(intent.getStringExtra(EXTRA_DRIVE))
         setContent {
@@ -121,5 +128,6 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_OPENER = "opener"
         /** Debug builds: "moving" / "parked" / "real" — see DebugDriveOverride. */
         const val EXTRA_DRIVE = "drive"
+        const val ENTITLEMENT_REFRESH_INTERVAL_MS = 6 * 60 * 60 * 1000L
     }
 }
