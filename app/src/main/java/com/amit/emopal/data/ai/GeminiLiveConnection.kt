@@ -168,7 +168,12 @@ interface LiveTransport {
 }
 
 /** Setup never got an answer: the network (or the proxy) is down, whichever model is asked. */
-class LiveNetworkException(message: String, cause: Throwable? = null) : java.io.IOException(message, cause)
+class LiveNetworkException(
+    message: String,
+    cause: Throwable? = null,
+    /** What the failed turn had already cost (Live usage reports received before it failed). */
+    val costs: List<com.amit.emopal.domain.metrics.TurnCost> = emptyList()
+) : java.io.IOException(message, cause)
 
 /** Client → server frames, as plain JSON (camelCase, which both Vertex and the Developer API accept). */
 internal object LiveClientMessages {

@@ -16,6 +16,7 @@ import com.amit.emopal.domain.service.FillerCategory
 import com.amit.emopal.domain.service.TurnPlanner
 import java.time.LocalDate
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -52,6 +53,10 @@ class HybridSessionTest {
         }
         override fun stopNow() = Unit
         override fun close() { closed = true }
+        var alive = true
+        var expiredListener: (() -> Unit)? = null
+        override val healthy: Boolean get() = alive && !closed
+        override fun onExpired(listener: () -> Unit) { expiredListener = listener }
     }
 
     private inner class FakeSink : VoiceSink {
@@ -483,6 +488,88 @@ class HybridSessionTest {
         runner(Plan.PRO).run("[camera, sleepiness watch: a little tired]", safetyLine = line)
 
         assertEquals(listOf(line), reader.said)
+        assertTrue(speech.said.isEmpty())
+    }
+
+    // ── Final review: Live robustness ──
+
+    @Test
+    fun `a Live turn cut off mid-reply is still recorded as a Live turn`() = test {
+        val started = CompletableDeferred<Unit>()
+        nextPersona = {
+            FakeVoice("persona") { _, _ -> started.complete(Unit); kotlinx.coroutines.awaitCancellation() }
+        }
+        val r = runner(Plan.PRO)
+        val turn = launch { r.run("आज मेरा दिन बहुत खराब निकला।") }
+        started.await()
+        r.stopAll()
+        turn.cancel()
+        turn.join()
+
+        assertEquals(listOf(TurnEngine.LIVE), ledger.records.map { it.first })
+    }
+
+    @Test
+    fun `a persona that drops mid-turn has its cost billed with the flash-lite answer`() = test {
+        nextPersona = {
+            FakeVoice("persona") { _, _ ->
+                throw LiveNetworkException("Live closed mid-turn: 1011", costs = listOf(cost(TurnEngine.LIVE)))
+            }
+        }
+        runner(Plan.PRO).run("आज मेरा दिन बहुत खराब निकला।")
+
+        val (engine, costs) = ledger.records.single()
+        assertEquals(TurnEngine.LITE, engine)
+        assertEquals(listOf(TurnEngine.LIVE, TurnEngine.LITE, TurnEngine.READER), costs.map { it.engine })
+    }
+
+    @Test
+    fun `a reader that expired between turns is replaced, not swapped for the phone's voice`() = test {
+        val readers = mutableListOf<FakeVoice>()
+        val r = HybridTurnRunner(
+            chat = chat, openPersona = { error("no") },
+            openReader = {
+                FakeVoice("reader${readers.size + 1}") { text, _ -> LiveReply(text, listOf(cost(TurnEngine.READER)), 350) }
+                    .also { readers += it }
+            },
+            clips = clips, clipSink = sink, speech = speech, ledger = ledger, planner = TurnPlanner(),
+            limits = { PlanDefaults.of(Plan.FREE) }, today = { LocalDate.of(2026, 12, 1) }, knownPlaces = emptyList(),
+            heardLanguage = { DriverLanguage.HINGLISH }, recognizerLanguage = { null },
+            requestCommand = { "Done." }, onSaid = {}, audioDispatcher = dispatcher,
+            backgroundScope = backgroundScope
+        )
+        r.run("Play a video of Kishore Kumar")
+        // The server sends the reader away between turns.
+        readers.single().alive = false
+        readers.single().expiredListener!!.invoke()
+        testScheduler.runCurrent()
+        assertTrue(readers.first().closed)
+        r.run("Play a video of Kishore Kumar")
+
+        assertEquals(2, readers.size)
+        assertEquals(listOf("Chalaata hoon."), readers[1].said)
+        assertTrue(speech.said.isEmpty())
+    }
+
+    @Test
+    fun `a reader that fails mid-read is retried once on a fresh reader before the phone's voice`() = test {
+        val readers = mutableListOf<FakeVoice>()
+        val r = HybridTurnRunner(
+            chat = chat, openPersona = { error("no") },
+            openReader = {
+                val n = readers.size + 1
+                FakeVoice("reader$n") { text, _ ->
+                    if (n == 1) throw LiveNetworkException("reader closed") else LiveReply(text, emptyList(), 350)
+                }.also { readers += it }
+            },
+            clips = clips, clipSink = sink, speech = speech, ledger = ledger, planner = TurnPlanner(),
+            limits = { PlanDefaults.of(Plan.FREE) }, today = { LocalDate.of(2026, 12, 1) }, knownPlaces = emptyList(),
+            heardLanguage = { DriverLanguage.HINGLISH }, recognizerLanguage = { null },
+            requestCommand = { "Done." }, onSaid = {}, audioDispatcher = dispatcher
+        )
+        r.run("Play a video of Kishore Kumar")
+
+        assertEquals(listOf("Chalaata hoon."), readers[1].said)
         assertTrue(speech.said.isEmpty())
     }
 }

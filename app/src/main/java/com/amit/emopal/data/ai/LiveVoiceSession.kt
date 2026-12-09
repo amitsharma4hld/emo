@@ -48,6 +48,12 @@ interface SpokenTurns {
     suspend fun appendContext(user: String, model: String)
     fun stopNow()
     fun close()
+
+    /** False once the server has closed the session or said it is going away: use a fresh one. */
+    val healthy: Boolean get() = true
+
+    /** [listener] runs once, between turns, when this session stops being [healthy]. */
+    fun onExpired(listener: () -> Unit) = Unit
 }
 
 /** Where a session's 24 kHz 16-bit mono PCM goes: the speaker, or a recorder (filler clips). */
@@ -112,7 +118,11 @@ class SpeakerVoiceSink(
  * One turn at a time: [say] holds a mutex. [stopNow] is barge-in. Costs: one [TurnCost] per Live
  * `usageMetadata` report, labelled [engine]; a turn with a tool call has two generations and so
  * usually two entries, and the turn's cost is their sum. A report that arrives after [say] has
- * returned is counted in the next turn's costs rather than lost.
+ * returned is counted in the next turn's costs rather than lost, and so is what a cancelled [say]
+ * had cost. A failed one throws [LiveNetworkException] carrying its costs so far.
+ *
+ * A GoAway or a close from the server makes the session not [healthy]; [onExpired] hears of it
+ * between turns, so a fresh session can be opened before the next one is needed.
  */
 class LiveVoiceSession(
     private val transport: LiveTransport,
@@ -147,9 +157,28 @@ class LiveVoiceSession(
      * text interrupts the old generation), keeping only usage.
      */
     private var previousTurnOpen = false
+    /** Usage of a turn cancelled mid-way, billed with the next turn. Guarded by [mutex]. */
+    private val cancelledCosts = mutableListOf<TurnCost>()
+    /** The server closed the socket or sent GoAway: finish the turn in hand, then use a fresh session. */
+    @Volatile private var expiring = false
+    private val expiredNotified = AtomicBoolean(false)
+    @Volatile private var expiredListener: (() -> Unit)? = null
+
+    override val healthy: Boolean get() = !dead && !expiring && !closed.get()
+
+    override fun onExpired(listener: () -> Unit) {
+        expiredListener = listener
+        if (expiring) notifyExpired()
+    }
 
     init {
-        scope.launch { for (message in transport.messages) inbox.trySend(Event.Server(message)) }
+        scope.launch {
+            for (message in transport.messages) {
+                inbox.trySend(Event.Server(message))
+                if (message is LiveServerMessage.GoAway || message is LiveServerMessage.Closed) markExpiring()
+            }
+            markExpiring()
+        }
         scope.launch {
             for ((gen, pcm) in playback) {
                 if (gen == generation.get()) {
@@ -178,7 +207,30 @@ class LiveVoiceSession(
         onToolCall: suspend (FunctionCallPart) -> FunctionResponsePart
     ): LiveReply = mutex.withLock {
         val costs = mutableListOf<TurnCost>()
-        takeLeftovers(costs, throwIfClosed = true)
+        costs += cancelledCosts
+        cancelledCosts.clear()
+        try {
+            takeLeftovers(costs, throwIfClosed = true)
+            converse(text, onToolCall, costs)
+        } catch (e: CancellationException) {
+            // Cut off by the caller (barge-in, an urgent warning) with no stop grace: what it cost
+            // so far is billed with the next turn.
+            silence()
+            cancelledCosts += costs
+            throw e
+        } catch (e: LiveNetworkException) {
+            throw LiveNetworkException(e.message.orEmpty(), e.cause, costs.toList())
+        } finally {
+            if (expiring) notifyExpired()
+        }
+    }
+
+    /** One turn of [say], under its lock. Adds every usage report to [costs]. */
+    private suspend fun converse(
+        text: String,
+        onToolCall: suspend (FunctionCallPart) -> FunctionResponsePart,
+        costs: MutableList<TurnCost>
+    ): LiveReply {
         val gen = generation.get()
         val said = StringBuilder()
         var firstAudioMs: Long? = null
@@ -191,100 +243,113 @@ class LiveVoiceSession(
         }
         var discardingOldTurn = previousTurnOpen
         previousTurnOpen = false
-        coroutineScope {
-            val toolJobs = HashMap<String, Job>()
-            var responseSent = false
-            var spokeAfterResponse = false
-            /** A turnComplete came but the turn isn't over: tools still running, or their answer unspoken. */
-            var endPending = false
-            turn@ while (true) {
-                val waitingForToolReply = endPending && toolJobs.isEmpty()
-                val timeout = when {
-                    stopped -> (stopDeadline - clock()).coerceAtLeast(0)
-                    waitingForToolReply -> TOOL_REPLY_WAIT_MS
-                    // A running tool is bounded by TOOL_TIMEOUT_MS itself; the server is quiet meanwhile.
-                    toolJobs.isNotEmpty() -> Long.MAX_VALUE
-                    else -> IDLE_TIMEOUT_MS
-                }
-                val received = withTimeoutOrNull(timeout) { inbox.receiveCatching() }
-                if (received == null) {
-                    if (stopped) {
-                        previousTurnOpen = true
-                        break@turn
+        /**
+         * A turnComplete or interrupted of this turn has arrived. Until then, a turn we leave (stop
+         * grace over, or cancelled) still owes us its end frame, and its tail must be dropped by
+         * the next turn. After one, nothing more is owed for certain (a tool's second generation
+         * may never come), and waiting on it would swallow the next reply.
+         */
+        var sawEnd = false
+        try {
+            coroutineScope {
+                val toolJobs = HashMap<String, Job>()
+                var responseSent = false
+                var spokeAfterResponse = false
+                /** A turnComplete came but the turn isn't over: tools still running, or their answer unspoken. */
+                var endPending = false
+                turn@ while (true) {
+                    val waitingForToolReply = endPending && toolJobs.isEmpty()
+                    val timeout = when {
+                        stopped -> (stopDeadline - clock()).coerceAtLeast(0)
+                        waitingForToolReply -> TOOL_REPLY_WAIT_MS
+                        // A running tool is bounded by TOOL_TIMEOUT_MS itself; the server is quiet meanwhile.
+                        toolJobs.isNotEmpty() -> Long.MAX_VALUE
+                        else -> IDLE_TIMEOUT_MS
                     }
-                    if (waitingForToolReply) {
-                        Log.d(TAG, "no spoken answer ${TOOL_REPLY_WAIT_MS}ms after the tool — ending the turn")
-                        previousTurnOpen = true
-                        break@turn
+                    val received = withTimeoutOrNull(timeout) { inbox.receiveCatching() }
+                    if (received == null) {
+                        if (stopped) {
+                            previousTurnOpen = !sawEnd
+                            break@turn
+                        }
+                        if (waitingForToolReply) {
+                            // The first generation's turnComplete is in: no end frame is owed (see sawEnd).
+                            Log.d(TAG, "no spoken answer ${TOOL_REPLY_WAIT_MS}ms after the tool — ending the turn")
+                            break@turn
+                        }
+                        dead = true
+                        throw LiveNetworkException("no reply from Live for ${IDLE_TIMEOUT_MS}ms")
                     }
-                    dead = true
-                    throw LiveNetworkException("no reply from Live for ${IDLE_TIMEOUT_MS}ms")
-                }
-                val event = received.getOrNull() ?: run {
-                    dead = true
-                    throw LiveNetworkException("Live session closed")
-                }
-                when (event) {
-                    Event.Stop -> if (!stopped) {
-                        stopped = true
-                        stopDeadline = clock() + STOP_GRACE_MS
+                    val event = received.getOrNull() ?: run {
+                        dead = true
+                        throw LiveNetworkException("Live session closed")
                     }
-                    is Event.ToolDone -> if (toolJobs.remove(event.key) != null) {
-                        transport.sendToolResponses(listOf(event.response))
-                        responseSent = true
-                        spokeAfterResponse = false
-                    }
-                    is Event.Server -> when (val m = event.message) {
-                        is LiveServerMessage.Content -> if (discardingOldTurn) {
-                            // The previous turn's tail; its end (or our text interrupting it) closes it.
-                            if (m.turnComplete || m.interrupted) discardingOldTurn = false
-                        } else {
-                            if (!stopped && m.audioBase64.isNotEmpty()) {
-                                if (firstAudioMs == null) firstAudioMs = clock() - started
-                                if (responseSent) spokeAfterResponse = true
-                                for (chunk in m.audioBase64) {
-                                    queuedChunks.incrementAndGet()
-                                    if (playback.trySend(gen to decodeAudio(chunk)).isFailure) queuedChunks.decrementAndGet()
+                    when (event) {
+                        Event.Stop -> if (!stopped) {
+                            stopped = true
+                            stopDeadline = clock() + STOP_GRACE_MS
+                        }
+                        is Event.ToolDone -> if (toolJobs.remove(event.key) != null) {
+                            transport.sendToolResponses(listOf(event.response))
+                            responseSent = true
+                            spokeAfterResponse = false
+                        }
+                        is Event.Server -> when (val m = event.message) {
+                            is LiveServerMessage.Content -> if (discardingOldTurn) {
+                                // The previous turn's tail; its end (or our text interrupting it) closes it.
+                                if (m.turnComplete || m.interrupted) discardingOldTurn = false
+                            } else {
+                                if (!stopped && m.audioBase64.isNotEmpty()) {
+                                    if (firstAudioMs == null) firstAudioMs = clock() - started
+                                    if (responseSent) spokeAfterResponse = true
+                                    for (chunk in m.audioBase64) {
+                                        queuedChunks.incrementAndGet()
+                                        if (playback.trySend(gen to decodeAudio(chunk)).isFailure) queuedChunks.decrementAndGet()
+                                    }
+                                }
+                                if (!stopped) m.outputTranscript?.let { said.append(it) }
+                                if (m.interrupted || m.turnComplete) sawEnd = true
+                                if (m.interrupted) {
+                                    silence()
+                                    break@turn
+                                }
+                                if (m.turnComplete) {
+                                    if (stopped || (toolJobs.isEmpty() && (!responseSent || spokeAfterResponse))) break@turn
+                                    endPending = true
                                 }
                             }
-                            if (!stopped) m.outputTranscript?.let { said.append(it) }
-                            if (m.interrupted) {
-                                silence()
-                                break@turn
-                            }
-                            if (m.turnComplete) {
-                                if (stopped || (toolJobs.isEmpty() && (!responseSent || spokeAfterResponse))) break@turn
-                                endPending = true
-                            }
-                        }
-                        is LiveServerMessage.ToolCall -> if (!stopped && !discardingOldTurn) {
-                            for (call in m.calls) {
-                                val key = call.id ?: "${call.name}#${toolSeq++}"
-                                toolJobs[key] = launch {
-                                    inbox.trySend(Event.ToolDone(key, runTool(call, onToolCall)))
+                            is LiveServerMessage.ToolCall -> if (!stopped && !discardingOldTurn) {
+                                for (call in m.calls) {
+                                    val key = call.id ?: "${call.name}#${toolSeq++}"
+                                    toolJobs[key] = launch {
+                                        inbox.trySend(Event.ToolDone(key, runTool(call, onToolCall)))
+                                    }
                                 }
                             }
+                            is LiveServerMessage.ToolCallCancellation -> {
+                                m.ids.forEach { id -> toolJobs.remove(id)?.cancel() }
+                                // Nothing left to answer and nothing answered: the turn is already over.
+                                if (endPending && toolJobs.isEmpty() && !responseSent) break@turn
+                            }
+                            is LiveServerMessage.Usage -> costs += m.usage.toTurnCost()
+                            is LiveServerMessage.Closed -> {
+                                dead = true
+                                throw LiveNetworkException("Live closed mid-turn: ${m.code} ${m.reason}", m.error)
+                            }
+                            is LiveServerMessage.GoAway -> Log.w(TAG, "server going away in ${m.timeLeft}")
+                            else -> Unit
                         }
-                        is LiveServerMessage.ToolCallCancellation -> {
-                            m.ids.forEach { id -> toolJobs.remove(id)?.cancel() }
-                            // Nothing left to answer and nothing answered: the turn is already over.
-                            if (endPending && toolJobs.isEmpty() && !responseSent) break@turn
-                        }
-                        is LiveServerMessage.Usage -> costs += m.usage.toTurnCost()
-                        is LiveServerMessage.Closed -> {
-                            dead = true
-                            throw LiveNetworkException("Live closed mid-turn: ${m.code} ${m.reason}", m.error)
-                        }
-                        is LiveServerMessage.GoAway -> Log.w(TAG, "server going away in ${m.timeLeft}")
-                        else -> Unit
                     }
                 }
+                toolJobs.values.forEach { it.cancel() }
             }
-            toolJobs.values.forEach { it.cancel() }
+        } catch (e: CancellationException) {
+            previousTurnOpen = !sawEnd
+            throw e
         }
         if (!stopped) awaitHeard(gen)
         takeLeftovers(costs, throwIfClosed = false)
-        LiveReply(cleanTranscript(said.toString()), costs, firstAudioMs)
+        return LiveReply(cleanTranscript(said.toString()), costs, firstAudioMs)
     }
 
     /**
@@ -311,6 +376,18 @@ class LiveVoiceSession(
         playback.close()
         scope.cancel()
         sink.release()
+    }
+
+    private fun markExpiring() {
+        if (expiring) return
+        expiring = true
+        // Between turns: say so now. Mid-turn: say's finally does, once the turn is over.
+        if (!mutex.isLocked) notifyExpired()
+    }
+
+    private fun notifyExpired() {
+        val listener = expiredListener ?: return
+        if (expiredNotified.compareAndSet(false, true)) listener()
     }
 
     private fun silence() {

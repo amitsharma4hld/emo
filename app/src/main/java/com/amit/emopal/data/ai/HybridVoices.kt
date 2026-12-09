@@ -5,6 +5,8 @@ import com.amit.emopal.domain.metrics.TurnCost
 import com.amit.emopal.domain.model.DriverLanguage
 import com.amit.emopal.domain.service.FillerCategory
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -51,8 +53,16 @@ class HybridStats {
 /**
  * One Live session, opened on first use (or early by [warmUp]) and reopened after it fails.
  * Never throws from [warmUp]; [get] throws whatever opening threw.
+ *
+ * A session that stops being [SpokenTurns.healthy] (server GoAway or close) is never handed out
+ * again: [get] opens a fresh one, and with a [background] scope the fresh one is opened as soon
+ * as the old one says it expired, so the next turn doesn't wait for it.
  */
-internal class VoiceSlot(private val name: String, private val open: suspend () -> SpokenTurns) {
+internal class VoiceSlot(
+    private val name: String,
+    private val background: CoroutineScope? = null,
+    private val open: suspend () -> SpokenTurns
+) {
     private val mutex = Mutex()
     @Volatile private var session: SpokenTurns? = null
     @Volatile private var closed = false
@@ -60,13 +70,21 @@ internal class VoiceSlot(private val name: String, private val open: suspend () 
     /** The open session, if any, without opening one. */
     val current: SpokenTurns? get() = session
 
-    suspend fun get(): SpokenTurns = session ?: mutex.withLock {
-        session ?: open().also {
-            if (closed) {
+    suspend fun get(): SpokenTurns = session?.takeIf { it.healthy } ?: mutex.withLock {
+        session?.takeIf { it.healthy } ?: run {
+            session?.let {
+                Log.d(TAG, "$name expired, opening a fresh one")
                 it.close()
-                throw CancellationException("$name opened after the session closed")
             }
-            session = it
+            session = null
+            open().also {
+                if (closed) {
+                    it.close()
+                    throw CancellationException("$name opened after the session closed")
+                }
+                it.onExpired { renew(it) }
+                session = it
+            }
         }
     }
 
@@ -77,6 +95,20 @@ internal class VoiceSlot(private val name: String, private val open: suspend () 
             throw e
         } catch (e: Exception) {
             Log.w(TAG, "$name didn't open; will retry when needed", e)
+        }
+    }
+
+    /** [stale] expired between turns: close it and open its replacement in the background. */
+    private fun renew(stale: SpokenTurns) {
+        val scope = background ?: return
+        scope.launch {
+            mutex.withLock {
+                if (session === stale) {
+                    session = null
+                    stale.close()
+                }
+            }
+            if (!closed) warmUp()
         }
     }
 

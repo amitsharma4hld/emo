@@ -200,7 +200,8 @@ class HybridConversationEngine @Inject constructor(
             recognizerLanguage = { stt.detectedLanguage },
             requestCommand = ::requestCommand,
             onSaid = { said -> _events.tryEmit(CompanionEvent.Said(said)) },
-            savedPlaceCount = { places.all().size }
+            savedPlaceCount = { places.all().size },
+            backgroundScope = scope
         )
 
         fun start(warmPersona: Boolean) {

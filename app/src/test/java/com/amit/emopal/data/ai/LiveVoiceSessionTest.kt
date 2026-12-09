@@ -319,4 +319,99 @@ class LiveVoiceSessionTest {
         assertEquals(listOf("kitna door?" to "Das minute."), transport.contexts)
         assertTrue(transport.texts.isEmpty())
     }
+
+    // ── Final review ──
+
+    @Test
+    fun `a turn cancelled mid-reply leaves its tail out of the next turn and bills its usage there`() = runTest {
+        val transport = FakeTransport()
+        val sink = FakeSink()
+        val oldPcm = byteArrayOf(9, 9)
+        val newPcm = byteArrayOf(7, 7)
+        var turns = 0
+        transport.onTurn = {
+            turns++
+            if (turns == 1) {
+                transport.deliver(
+                    LiveServerMessage.Content(audioBase64 = listOf(pcmBase64), outputTranscript = "Ek baar"),
+                    usage(prompt = 500, audioOut = 20)
+                )
+            } else {
+                transport.deliver(
+                    LiveServerMessage.Content(audioBase64 = listOf(Base64.getEncoder().encodeToString(oldPcm)), outputTranscript = " ki baat"),
+                    LiveServerMessage.Content(interrupted = true),
+                    LiveServerMessage.Content(audioBase64 = listOf(Base64.getEncoder().encodeToString(newPcm)), outputTranscript = "Theek hai."),
+                    LiveServerMessage.Content(turnComplete = true)
+                )
+            }
+        }
+        val s = session(transport, sink)
+        val first = async { s.say("kahani sunao") { answer(it) } }
+        runCurrent()
+        // Barge-in as TurnSequencer.interrupt does it: stop, then cancel at once (no stop grace).
+        s.stopNow()
+        first.cancel()
+        runCurrent()
+        val second = s.say("ruko") { answer(it) }
+        assertEquals("Theek hai.", second.transcript)
+        assertTrue(sink.written.none { it.contentEquals(oldPcm) })
+        assertArrayEquals(newPcm, sink.written.last())
+        assertEquals(listOf(500), second.costs.map { it.promptTokens })
+    }
+
+    @Test
+    fun `after giving up on a tool's spoken answer the next turn's reply comes promptly`() = runTest {
+        val transport = FakeTransport()
+        var turns = 0
+        transport.onTurn = {
+            turns++
+            if (turns == 1) {
+                transport.deliver(LiveServerMessage.ToolCall(listOf(call("c1"))), LiveServerMessage.Content(turnComplete = true))
+            } else {
+                transport.deliver(
+                    LiveServerMessage.Content(audioBase64 = listOf(pcmBase64), outputTranscript = "Haan ji."),
+                    LiveServerMessage.Content(turnComplete = true)
+                )
+            }
+        }
+        val s = session(transport, FakeSink())
+        s.say("smile") { answer(it) }
+        val gaveUpAt = testScheduler.currentTime
+        val second = s.say("kaise ho") { answer(it) }
+        assertEquals("Haan ji.", second.transcript)
+        assertTrue(testScheduler.currentTime - gaveUpAt < LiveVoiceSession.STOP_GRACE_MS)
+    }
+
+    @Test
+    fun `a session the server closes or sends away between turns reports itself expired`() = runTest {
+        val transport = FakeTransport()
+        transport.onTurn = {
+            transport.deliver(
+                LiveServerMessage.Content(audioBase64 = listOf(pcmBase64), outputTranscript = "Haan."),
+                LiveServerMessage.Content(turnComplete = true)
+            )
+        }
+        val s = session(transport, FakeSink())
+        var expired = 0
+        s.onExpired { expired++ }
+        s.say("hi") { answer(it) }
+        assertTrue(s.healthy)
+        transport.deliver(LiveServerMessage.GoAway("10s"))
+        runCurrent()
+        assertTrue(!s.healthy)
+        assertEquals(1, expired)
+        transport.deliver(LiveServerMessage.Closed(1000, "bye", null))
+        runCurrent()
+        assertEquals(1, expired)
+    }
+
+    @Test
+    fun `a socket drop mid-turn carries what the turn cost so far`() = runTest {
+        val transport = FakeTransport()
+        transport.onTurn = {
+            transport.deliver(usage(prompt = 700, audioOut = 10), LiveServerMessage.Closed(1006, "abnormal", null))
+        }
+        val error = runCatching { session(transport, FakeSink()).say("hi") { answer(it) } }.exceptionOrNull()
+        assertEquals(listOf(700), (error as LiveNetworkException).costs.map { it.promptTokens })
+    }
 }

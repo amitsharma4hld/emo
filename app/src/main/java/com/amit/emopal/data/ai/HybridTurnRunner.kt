@@ -21,6 +21,7 @@ import com.amit.emopal.domain.service.TurnRoute
 import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -75,7 +76,9 @@ class HybridTurnRunner(
     private val onSaid: (String) -> Unit,
     /** How many places are saved, for the plan's saved-places limit. */
     private val savedPlaceCount: suspend () -> Int = { 0 },
-    private val audioDispatcher: CoroutineDispatcher = Dispatchers.IO
+    private val audioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    /** Where an expired voice is reopened ahead of the next turn; null: reopened on next use. */
+    backgroundScope: CoroutineScope? = null
 ) {
     val stats = HybridStats()
 
@@ -103,12 +106,12 @@ class HybridTurnRunner(
     private var lastSpokenText = ""
     private var lastDetectedLanguage: String? = null
 
-    private val persona = VoiceSlot("persona") {
+    private val persona = VoiceSlot("persona", backgroundScope) {
         openPersona().also { fresh ->
             for ((user, model) in synchronized(recent) { recent.toList() }) fresh.appendContext(user, model)
         }
     }
-    private val reader = VoiceSlot("reader", openReader)
+    private val reader = VoiceSlot("reader", backgroundScope, openReader)
 
     /** Opens the reader, and the persona too if the plan has Live turns. Failures wait for first use. */
     suspend fun warmUp(persona: Boolean) = coroutineScope {
@@ -264,6 +267,7 @@ class HybridTurnRunner(
     }
 
     private suspend fun live(userText: String, prompt: String, language: DriverLanguage, charged: Boolean) {
+        val engine = if (charged) TurnEngine.LIVE else TurnEngine.SHORTCUT
         val session = try {
             persona.get()
         } catch (e: CancellationException) {
@@ -272,9 +276,24 @@ class HybridTurnRunner(
             Log.w(TAG, "persona couldn't open, answering with flash-lite", e)
             null
         }
+        var earlier = emptyList<TurnCost>()
         if (session != null) {
-            try {
-                val reply = session.say(prompt, ::executeTool)
+            val reply = try {
+                session.say(prompt, ::executeTool)
+            } catch (e: CancellationException) {
+                // Cut off mid-reply: still a Live turn. What it cost so far stays with the
+                // session and is billed with its next turn.
+                stats.live()
+                ledger.record(engine, emptyList(), webAnswer)
+                throw e
+            } catch (e: Exception) {
+                // LiveNetworkException: socket closed (1006/1011) or went quiet mid-turn.
+                Log.w(TAG, "persona dropped mid-turn, answering with flash-lite", e)
+                persona.drop(session)
+                earlier = (e as? LiveNetworkException)?.costs.orEmpty()
+                null
+            }
+            if (reply != null) {
                 if (!cut && reply.firstAudioMs == null) {
                     // Nothing heard: answer with flash-lite rather than leave the driver in silence.
                     Log.w(TAG, "persona said nothing, answering with flash-lite")
@@ -283,7 +302,7 @@ class HybridTurnRunner(
                 }
                 stats.live()
                 stats.add(reply.costs)
-                ledger.record(if (charged) TurnEngine.LIVE else TurnEngine.SHORTCUT, reply.costs, webAnswer)
+                ledger.record(engine, reply.costs, webAnswer)
                 // Cut off: the transcript runs ahead of what was heard, so nothing goes to history.
                 if (!cut && reply.transcript.isNotBlank()) {
                     chat.appendHistory(prompt, reply.transcript)
@@ -291,15 +310,9 @@ class HybridTurnRunner(
                     onSaid(reply.transcript)
                 }
                 return
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                // LiveNetworkException: socket closed (1006/1011) or went quiet mid-turn.
-                Log.w(TAG, "persona dropped mid-turn, answering with flash-lite", e)
-                persona.drop(session)
             }
         }
-        liteFallback(userText, prompt, language, charged, emptyList())
+        liteFallback(userText, prompt, language, charged, earlier)
     }
 
     /** The same turn, answered by flash-lite after the persona failed it: never silence. */
@@ -360,31 +373,36 @@ class HybridTurnRunner(
         return ChatOutcome()
     }
 
-    /** The reader reads [text] in EMO's voice; the phone's voice if the reader fails or stays silent. */
+    /**
+     * The reader reads [text] in EMO's voice; one more try on a fresh reader if it fails mid-read
+     * (a session the server just dropped), then the phone's voice.
+     */
     private suspend fun speakReply(text: String): List<TurnCost> {
         if (cut) return emptyList()
-        val voice = try {
-            reader.get()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.w(TAG, "reader couldn't open", e)
-            null
-        }
-        var costs = emptyList<TurnCost>()
-        if (voice != null) {
+        val costs = mutableListOf<TurnCost>()
+        for (attempt in 1..READER_ATTEMPTS) {
+            val voice = try {
+                reader.get()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "reader couldn't open", e)
+                break
+            }
             try {
                 val reply = voice.say(text, ::noTools)
-                costs = reply.costs
+                costs += reply.costs
                 if (reply.firstAudioMs != null || cut) {
                     stats.read()
                     return costs
                 }
                 Log.w(TAG, "reader said nothing, using the phone's voice")
+                break
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w(TAG, "reader failed, using the phone's voice", e)
+                Log.w(TAG, "reader failed (try $attempt of $READER_ATTEMPTS)", e)
+                costs += (e as? LiveNetworkException)?.costs.orEmpty()
                 reader.drop(voice)
             }
         }
@@ -488,6 +506,7 @@ class HybridTurnRunner(
         const val TAG = "HybridTurn"
         const val MAX_FUNCTION_ROUNDS = 4
         const val RECENT_EXCHANGES = 6
+        const val READER_ATTEMPTS = 2
         val DEVANAGARI = Regex("[\\u0900-\\u097F]")
     }
 }
