@@ -269,6 +269,34 @@ class GeminiClient @Inject constructor(
         }.getOrDefault(false)
     }
 
+    /**
+     * The proxy's remote plan-limit overrides (`/v1/plan-limits`) as raw JSON; null with no proxy
+     * configured, on a non-200, or on any failure.
+     */
+    suspend fun fetchPlanLimits(): String? {
+        val proxy = runCatching { backend }.getOrNull() as? GeminiBackend.VertexProxy ?: return null
+        val request = Request.Builder()
+            .url(proxy.planLimitsUrl())
+            .header(proxy.authHeader, proxy.apiKey)
+            .get()
+            .build()
+        return runCatching {
+            suspendCancellableCoroutine<String?> { cont ->
+                val call = http.newCall(request)
+                cont.invokeOnCancellation { call.cancel() }
+                call.enqueue(object : Callback {
+                    override fun onFailure(call: Call, e: IOException) { if (cont.isActive) cont.resume(null) }
+                    override fun onResponse(call: Call, response: Response) {
+                        response.use {
+                            val body = if (it.code == 200) runCatching { it.body?.string() }.getOrNull() else null
+                            if (cont.isActive) cont.resume(body)
+                        }
+                    }
+                })
+            }
+        }.getOrNull()
+    }
+
     private fun androidHeaders(): Map<String, String> = buildMap {
         put("X-Android-Package", context.packageName)
         androidCert?.let { put("X-Android-Cert", it) }
@@ -762,6 +790,8 @@ sealed class GeminiBackend(
         override fun generateContentUrl(modelName: String) = "$baseUrl/v1/models/$modelName:generateContent"
 
         fun telemetryUrl() = "$baseUrl/v1/telemetry"
+
+        fun planLimitsUrl() = "$baseUrl/v1/plan-limits"
 
         /** The proxy relays to Vertex Live and expands the bare model id to the project's
          *  resource name, so the app sends just the id. */
