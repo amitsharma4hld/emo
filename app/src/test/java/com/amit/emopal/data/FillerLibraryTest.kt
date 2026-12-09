@@ -26,11 +26,16 @@ class FillerLibraryTest {
     private var opened = 0
     private var closed = 0
     private var failOn: String? = null
+    /** What the recorder returns for a line, by default its text padded to a second of PCM. */
+    private var clipFor: (String) -> ByteArray? = { pcm(it) }
+
+    /** [text]'s bytes at the start of one second of 24 kHz 16-bit mono PCM. */
+    private fun pcm(text: String, bytes: Int = 48_000) = text.toByteArray().copyOf(bytes)
 
     private val recorder = object : ClipRecorder {
         override suspend fun record(text: String): ByteArray? {
             recorded += text
-            return if (text == failOn) null else text.toByteArray()
+            return if (text == failOn) null else clipFor(text)
         }
         override fun close() { closed++ }
     }
@@ -68,7 +73,7 @@ class FillerLibraryTest {
         assertEquals(20, recorded.size)
         assertFalse(FillerCopy.lines["MUSIC" to HINDI]!! in recorded)
         assertArrayEquals(byteArrayOf(9), existing.readBytes())
-        assertArrayEquals("That's today's chat limit. Music, directions and the sleepiness watch still work.".toByteArray(), lib.capReached(ENGLISH))
+        assertArrayEquals(pcm("That's today's chat limit. Music, directions and the sleepiness watch still work."), lib.capReached(ENGLISH))
         assertEquals(1, closed)
         recorded.clear()
         lib.ensureRecorded()
@@ -97,5 +102,26 @@ class FillerLibraryTest {
         lib.ensureRecorded()
         assertEquals(21, recorded.size)
         assertEquals("Kore", File(dir, "voice.txt").readText())
+    }
+
+    @Test fun clipsShorterThanAThirdOfASecondOrLongerThanSixSecondsAreFailedLines() = runBlocking {
+        val short = FillerCopy.lines.getValue("GENERIC" to ENGLISH)
+        val long = FillerCopy.lines.getValue("MUSIC" to ENGLISH)
+        clipFor = { text ->
+            when (text) {
+                short -> pcm(text, bytes = 14_398) // just under 0.3 s
+                long -> pcm(text, bytes = 288_002) // just over 6 s
+                else -> pcm(text)
+            }
+        }
+        val lib = library()
+        lib.ensureRecorded()
+        assertNull(lib.filler(FillerCategory.GENERIC, ENGLISH))
+        assertNull(lib.filler(FillerCategory.MUSIC, ENGLISH))
+        assertTrue(lib.filler(FillerCategory.SEARCH, ENGLISH) != null)
+        clipFor = { pcm(it) }
+        recorded.clear()
+        lib.ensureRecorded()
+        assertEquals(setOf(short, long), recorded.toSet())
     }
 }

@@ -141,12 +141,24 @@ class HomeViewModel @Inject constructor(
 
     private val cappedRefresh = MutableStateFlow(0)
 
-    /** Today's conversations are used up on the current plan. Re-read after each turn and on resume, not polled. */
+    /** Today's conversations are used up on the current plan. Re-read after each turn, on resume and at midnight, not polled. */
     val capped: StateFlow<Boolean> = combine(entitlements.plan, cappedRefresh) { plan, _ ->
         turnLedger.today().turns >= planLimits.limits(plan).dailyTurns
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     fun refreshCapped() { cappedRefresh.value += 1 }
+
+    /** The day's limit resets at local midnight: re-read then too, for a screen left open overnight. */
+    private fun refreshCappedAtMidnight() {
+        viewModelScope.launch {
+            while (true) {
+                val now = java.time.ZonedDateTime.now()
+                val midnight = now.toLocalDate().plusDays(1).atStartOfDay(now.zone)
+                delay(java.time.Duration.between(now, midnight).toMillis() + 1_000)
+                refreshCapped()
+            }
+        }
+    }
 
     /** Ephemeral, UI-only state: a toast message and a one-shot animation cue. */
     private val transient = MutableStateFlow(TransientState())
@@ -226,6 +238,7 @@ class HomeViewModel @Inject constructor(
         watchParkedModeLaughs()
         watchDrivingEvents()
         watchPhotoCountdown()
+        refreshCappedAtMidnight()
         viewModelScope.launch {
             publishDrivingEvents(cabin.observe(), vehicle.observe(), attentionResults(), region.observe())
         }

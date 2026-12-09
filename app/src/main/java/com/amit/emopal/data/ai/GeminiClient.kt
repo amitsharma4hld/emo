@@ -176,7 +176,9 @@ class GeminiClient @Inject constructor(
         chain: List<String> = MODEL_FALLBACKS,
         /** Turns placed before the conversation (e.g. the session facts), kept out of the system
          *  instruction so that stays identical across sessions and its cache prefix is shared. */
-        preamble: List<Content> = emptyList()
+        preamble: List<Content> = emptyList(),
+        /** Start each turn at the model that last answered (see [GeminiChat]); false: always at the head. */
+        stickyChain: Boolean = true
     ): GeminiChat = GeminiChat(
         generate = { contents, chainNow ->
             generateContentOnChain(
@@ -189,7 +191,8 @@ class GeminiClient @Inject constructor(
             )
         },
         chain = chain,
-        preamble = preamble
+        preamble = preamble,
+        stickyChain = stickyChain
     )
 
     // ── Gemini Live (native audio over a WebSocket) ───────────────────────────────────────────
@@ -876,11 +879,16 @@ class GeminiExhaustedException(message: String, cause: Throwable? = null) : Runt
  * a model that just failed or crawled isn't retried first on every turn. Mixing generations in
  * one history is handled in [GeminiClient.buildRequestBody] (placeholder thought signatures for
  * 3.x), so falling to any model in the chain mid-conversation is safe.
+ *
+ * Not sticky ([stickyChain] false): every turn starts at the chain's head. For a chain whose head
+ * is the model the session is priced and planned around, where one busy moment (a 429) must not
+ * move the rest of the session to the dearer fallback.
  */
 class GeminiChat internal constructor(
     private val generate: suspend (contents: List<Content>, chain: List<String>) -> Pair<String, GenerateContentResponse>,
     private var chain: List<String>,
-    preamble: List<Content> = emptyList()
+    preamble: List<Content> = emptyList(),
+    private val stickyChain: Boolean = true
 ) {
     private val history = preamble.toMutableList()
 
@@ -894,7 +902,7 @@ class GeminiChat internal constructor(
     suspend fun send(message: Content): GenerateContentResponse {
         val (model, response) = generate(history + message, chain)
         lastModel = model
-        chain = chain.dropWhile { it != model }
+        if (stickyChain) chain = chain.dropWhile { it != model }
         val reply = response.content
         history += message
         if (reply != null) history += reply

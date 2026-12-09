@@ -91,7 +91,8 @@ internal class LiveClipRecorder private constructor(
  * returns), in `<dir>/<LANG>_<KEY>.pcm`; play it through the same path as Live audio.
  *
  * [ensureRecorded] records whatever is missing (needs network) and re-records everything when
- * the voice changed since the clips were made (`voice.txt`). Lookups never throw and return
+ * the voice changed since the clips were made (`voice.txt`). A recording under 0.3 s, or over 6 s
+ * (15 s for the two-sentence cap message), is treated as failed. Lookups never throw and return
  * null for a clip not recorded yet.
  */
 @Singleton
@@ -150,7 +151,12 @@ class FillerLibrary(
                     Log.w(TAG, "recording ${id.first}/${id.second} failed", e)
                     break
                 }
-                if (pcm == null) continue
+                val maxBytes = if (id.first == FillerCopy.CAP) MAX_CAP_CLIP_BYTES else MAX_CLIP_BYTES
+                if (pcm == null || pcm.size !in MIN_CLIP_BYTES..maxBytes) {
+                    // Nothing, a clipped stub or a runaway reading: a failed line, retried next time.
+                    Log.w(TAG, "recording ${id.first}/${id.second} unusable: ${pcm?.size ?: 0} bytes")
+                    continue
+                }
                 val target = file(id.first, id.second)
                 val tmp = File(dir, target.name + ".tmp")
                 tmp.writeBytes(pcm)
@@ -169,5 +175,12 @@ class FillerLibrary(
     private companion object {
         const val TAG = "FillerLibrary"
         const val VOICE_FILE = "voice.txt"
+        /** 24 kHz, 16-bit mono. */
+        const val BYTES_PER_SECOND = 24_000 * 2
+        /** A usable filler is 0.3 s to 6 s long. */
+        const val MIN_CLIP_BYTES = BYTES_PER_SECOND * 3 / 10
+        const val MAX_CLIP_BYTES = BYTES_PER_SECOND * 6
+        /** The cap message is two sentences (the Hindi one runs past 6 s read at a normal pace). */
+        const val MAX_CAP_CLIP_BYTES = BYTES_PER_SECOND * 15
     }
 }

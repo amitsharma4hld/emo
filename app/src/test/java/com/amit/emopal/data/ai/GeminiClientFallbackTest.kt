@@ -159,4 +159,38 @@ class GeminiClientFallbackTest {
         assertTrue(GeminiClient.shouldFallback(RuntimeException("Thinking level is unsupported: THINKING_LEVEL_MINIMAL")))
         assertTrue(GeminiClient.shouldFallback(RuntimeException("Function call is missing a thought_signature")))
     }
+
+    private fun chatFallingThroughOnce(sticky: Boolean, chains: MutableList<List<String>>): GeminiChat {
+        var calls = 0
+        return GeminiChat(
+            generate = { _, chainNow ->
+                chains += chainNow
+                // The first turn: the head was busy (429) and the next model answered.
+                val model = if (calls++ == 0) chainNow[1] else chainNow[0]
+                model to GenerateContentResponse(Content("model", listOf(TextPart("ok"))), "STOP", null, null)
+            },
+            chain = GeminiClient.PRIORITY_CHAIN,
+            stickyChain = sticky
+        )
+    }
+
+    @Test
+    fun `a non-sticky chat starts every turn at the head of its chain after a fall-through`() = runTest {
+        val chains = mutableListOf<List<String>>()
+        val chat = chatFallingThroughOnce(sticky = false, chains)
+        chat.send("one")
+        assertEquals(GeminiClient.PRIORITY_CHAIN[1], chat.lastModel)
+        chat.send("two")
+        assertEquals(listOf(GeminiClient.PRIORITY_CHAIN, GeminiClient.PRIORITY_CHAIN), chains)
+        assertEquals(GeminiClient.PRIORITY_CHAIN[0], chat.lastModel)
+    }
+
+    @Test
+    fun `a sticky chat stays on the model that last answered`() = runTest {
+        val chains = mutableListOf<List<String>>()
+        val chat = chatFallingThroughOnce(sticky = true, chains)
+        chat.send("one")
+        chat.send("two")
+        assertEquals(listOf(GeminiClient.PRIORITY_CHAIN.drop(1)), chains.drop(1))
+    }
 }

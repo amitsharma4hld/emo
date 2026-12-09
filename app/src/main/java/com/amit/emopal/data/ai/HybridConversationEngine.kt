@@ -103,6 +103,9 @@ class HybridConversationEngine @Inject constructor(
             policy = TURN_POLICY,
             caller = "hybrid-lite",
             chain = chain,
+            // Every turn tries flash-lite first: a busy moment mustn't make the rest of the session
+            // run on the dearer fallback.
+            stickyChain = false,
             // Session facts as the first user turn, so the system instruction + tools prefix is
             // identical across sessions and users and stays cached.
             preamble = listOf(content { text(PersonaPrompt.session(context)) })
