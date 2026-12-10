@@ -857,7 +857,10 @@ class HomeViewModel @Inject constructor(
                 // said within a few seconds (EMO mid-sentence, network stalled), the phone says it.
                 val sentAt = clock.now()
                 // Safety notes are never skipped (not even past the daily cap): the line is the fallback.
-                if (prompt.urgent) open.sendUrgent("[${prompt.modelHint}]") else open.sendSafety("[${prompt.modelHint}]", prompt.line)
+                // Never await a safety note: it may queue behind a long turn, and the camera collector that
+                // called us must keep assessing frames meanwhile (a SEVERE escalation can't wait).
+                if (prompt.urgent) open.sendUrgent("[${prompt.modelHint}]")
+                else viewModelScope.launch { open.sendSafety("[${prompt.modelHint}]", prompt.line) }
                 if (prompt.urgent) viewModelScope.launch {
                     delay(URGENT_FALLBACK_MS)
                     if (lastEmoAudioAt < sentAt) {
