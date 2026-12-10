@@ -2,6 +2,8 @@ package com.amit.emopal.service
 
 import com.amit.emopal.data.account.AccountRepository
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import com.amit.emopal.domain.account.allowsCompanion
 import android.Manifest
 import android.app.Notification
@@ -143,9 +145,12 @@ class CompanionService : Service() {
 
     /** The user asked the app to go away — respect that, stop listening, and check back once. */
     override fun onTaskRemoved(rootIntent: Intent?) {
-        scope.launch {
-            wakeWord.stop()
-            cabin.stop()
+        // Finish the stops before onDestroy cancels the scope; bounded so the main thread isn't held long.
+        runBlocking {
+            withTimeoutOrNull(STOP_TIMEOUT_MS) {
+                wakeWord.stop()
+                cabin.stop()
+            }
         }
         ProactiveNudgeScheduler.schedule(applicationContext)
         stopSelf()
@@ -178,6 +183,7 @@ class CompanionService : Service() {
     }
 
     companion object {
+        private const val STOP_TIMEOUT_MS = 2_000L
         private const val CHANNEL_ID = "companion"
         private const val NOTIFICATION_ID = 2001
         private const val WORK_NAME_CAR_CONNECT = "car_connect"

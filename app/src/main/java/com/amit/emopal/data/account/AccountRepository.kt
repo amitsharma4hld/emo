@@ -96,6 +96,7 @@ class AccountRepository(
         scope.launch {
             var first = true
             auth.uid.collect { uid ->
+                lastRefreshUid = null // sign-out / account switch: the next refresh must ask
                 if (!first) set(startFor(uid))
                 first = false
                 // Separate job: a slow backend call must not stop later uid changes (sign-out) being seen.
@@ -125,8 +126,10 @@ class AccountRepository(
         // Signed out (or switched account) while the call was in flight: the answer is stale.
         if (auth.uid.value != uid) return@withLock
         val now = clock()
-        lastRefreshUid = uid
-        lastRefreshAt = now
+        if (result is ApiResult.Ok || result is ApiResult.Suspended) {
+            lastRefreshUid = uid
+            lastRefreshAt = now
+        }
         when (result) {
             is ApiResult.Ok -> {
                 store.saveCached(CachedMe(uid, result.value, now))

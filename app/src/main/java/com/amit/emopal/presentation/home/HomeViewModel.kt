@@ -263,7 +263,8 @@ class HomeViewModel @Inject constructor(
         }
     }
 
-    private fun revokeCompanion() {
+    /** Suspend, and called from the sequential collector, so a restore always runs after these stops finish. */
+    private suspend fun revokeCompanion() {
         val closing = session
         session = null
         openingSession = false
@@ -271,14 +272,12 @@ class HomeViewModel @Inject constructor(
         occupantScanStarted = false
         cabinActivity = CabinActivity.IDLE
         if (gameController.isPlaying()) gameController.end()
-        viewModelScope.launch {
-            runCatching { closing?.close() }
-            transient.value = transient.value.copy(
-                listening = false, transcript = null, conversationStatus = null, screenCard = null
-            )
-            wakeWord.stop()
-            cabin.stop()
-        }
+        runCatching { closing?.close() }
+        transient.value = transient.value.copy(
+            listening = false, transcript = null, conversationStatus = null, screenCard = null
+        )
+        wakeWord.stop()
+        cabin.stop()
         CompanionService.stop(context)
     }
 

@@ -187,4 +187,12 @@ class AccountRepositoryTest {
         runCurrent()
         assertEquals(AccountState.Active(me(), offline = true), r.state.value)
     }
+
+    @Test fun failedRefreshIsNotDeduped() = runTest(StandardTestDispatcher()) {
+        val backend = FakeBackend(ArrayDeque(listOf(ApiResult.Unavailable("io"))))
+        val r = repo(FakeAuth(), backend, MemoryStore().also { it.cached = CachedMe("u1", me(), 0) })
+        runCurrent()
+        r.refresh()
+        assertEquals(2, backend.calls)
+    }
 }
