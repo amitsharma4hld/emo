@@ -3,9 +3,11 @@ package com.amit.emopal
 import android.app.Application
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
+import com.amit.emopal.data.account.FirebaseBootstrap
 import com.amit.emopal.domain.billing.PlanLimitsSource
 import com.amit.emopal.domain.ports.Entitlements
 import com.amit.emopal.service.FillerRecordingWorker
+import com.google.firebase.FirebaseApp
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -26,6 +28,10 @@ class EmoPalApp : Application(), Configuration.Provider {
 
     override fun onCreate() {
         super.onCreate()
+        // No google-services plugin: initialise Firebase from BuildConfig, only when it is configured.
+        FirebaseBootstrap.options(
+            BuildConfig.FIREBASE_APP_ID, BuildConfig.FIREBASE_API_KEY, BuildConfig.FIREBASE_PROJECT_ID,
+        )?.let { if (FirebaseApp.getApps(this).isEmpty()) FirebaseApp.initializeApp(this, it) }
         appScope.launch { planLimits.refresh() }
         appScope.launch { entitlements.refresh() }
         FillerRecordingWorker.enqueue(this)

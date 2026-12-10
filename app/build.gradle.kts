@@ -41,6 +41,17 @@ val geminiLiveVoice: String = localProperties.getProperty("GEMINI_LIVE_VOICE", "
 // one voice) or "live" (the mic-driven Live engine first, for debugging).
 val emoEngine: String = localProperties.getProperty("EMO_ENGINE", "hybrid").trim().lowercase().ifEmpty { "hybrid" }
 
+// Accounts (Firebase Auth + the EMO backend). No google-services.json / Google Services plugin:
+// FirebaseBootstrap builds FirebaseOptions from these. Blank = account features not configured.
+val firebaseAppId: String = localProperties.getProperty("FIREBASE_APP_ID", "").trim()
+val firebaseApiKey: String = localProperties.getProperty("FIREBASE_API_KEY", "").trim()
+val firebaseProjectId: String = localProperties.getProperty("FIREBASE_PROJECT_ID", "emopal-dc39f").trim()
+val googleWebClientId: String = localProperties.getProperty("GOOGLE_WEB_CLIENT_ID", "").trim()
+val emoApiUrl: String = localProperties.getProperty("EMO_API_URL", "").trim().trimEnd('/')
+val privacyUrl: String = localProperties.getProperty("PRIVACY_URL", "").trim()
+val termsUrl: String = localProperties.getProperty("TERMS_URL", "").trim()
+val supportEmail: String = localProperties.getProperty("SUPPORT_EMAIL", "").trim()
+
 android {
     namespace = "com.amit.emopal"
     compileSdk = 34
@@ -64,6 +75,14 @@ android {
         buildConfigField("String", "GEMINI_LIVE_MODEL", "\"$geminiLiveModel\"")
         buildConfigField("String", "GEMINI_LIVE_VOICE", "\"$geminiLiveVoice\"")
         buildConfigField("String", "EMO_ENGINE", "\"$emoEngine\"")
+        buildConfigField("String", "FIREBASE_APP_ID", "\"$firebaseAppId\"")
+        buildConfigField("String", "FIREBASE_API_KEY", "\"$firebaseApiKey\"")
+        buildConfigField("String", "FIREBASE_PROJECT_ID", "\"$firebaseProjectId\"")
+        buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientId\"")
+        buildConfigField("String", "EMO_API_URL", "\"$emoApiUrl\"")
+        buildConfigField("String", "PRIVACY_URL", "\"$privacyUrl\"")
+        buildConfigField("String", "TERMS_URL", "\"$termsUrl\"")
+        buildConfigField("String", "SUPPORT_EMAIL", "\"$supportEmail\"")
 
         // sherpa-onnx ships all four ABIs (~120MB uncompressed); every real device we target
         // is arm64, so the other three are pure APK bloat.
@@ -112,6 +131,15 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
 
+    // Accounts: Firebase Auth + messaging only (never Firebase AI — see checkGeminiCallSites).
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.auth)
+    implementation(libs.firebase.messaging)
+    implementation(libs.androidx.credentials)
+    implementation(libs.androidx.credentials.play.services.auth)
+    implementation(libs.googleid)
+    implementation(libs.kotlinx.coroutines.play.services)
+
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
     implementation(libs.compose.ui.graphics)
@@ -151,16 +179,17 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.turbine)
+    testImplementation(libs.okhttp.mockwebserver)
 }
 
 // Every Gemini call goes through data/ai/GeminiClient.kt (direct REST like gemini_client.py: model
 // fallback, timeouts, busy backoff). Fails the build if anything else calls a Gemini endpoint or
-// brings Firebase back — add a method to GeminiClient instead. Comment lines are ignored.
+// brings Firebase AI back (com.google.firebase.ai / .vertexai; Firebase Auth and Messaging are allowed) — add a method to GeminiClient instead. Comment lines are ignored.
 val checkGeminiCallSites by tasks.registering {
     val sources = layout.projectDirectory.dir("src")
     inputs.dir(sources)
     doLast {
-        val forbidden = Regex("""com\.google\.firebase|generativelanguage\.googleapis\.com|aiplatform\.googleapis\.com|:generateContent|:streamGenerateContent|BidiGenerateContent""")
+        val forbidden = Regex("""com\.google\.firebase\.(ai|vertexai)|generativelanguage\.googleapis\.com|aiplatform\.googleapis\.com|:generateContent|:streamGenerateContent|BidiGenerateContent""")
         val offenders = sources.asFileTree.matching { include("**/*.kt", "**/*.java"); exclude("test/**", "androidTest/**") }.files
             .filter { it.name != "GeminiClient.kt" }
             .flatMap { file ->
