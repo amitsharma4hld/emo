@@ -2,7 +2,6 @@ package com.amit.emopal.service
 
 import com.amit.emopal.data.account.AccountRepository
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import com.amit.emopal.domain.account.allowsCompanion
 import android.Manifest
@@ -60,6 +59,7 @@ class CompanionService : Service() {
     @Inject lateinit var account: AccountRepository
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var carConnectionWatchStarted = false
     private var accountWatchStarted = false
 
@@ -145,8 +145,10 @@ class CompanionService : Service() {
 
     /** The user asked the app to go away — respect that, stop listening, and check back once. */
     override fun onTaskRemoved(rootIntent: Intent?) {
-        // Finish the stops before onDestroy cancels the scope; bounded so the main thread isn't held long.
-        runBlocking {
+        // Separate scope that onDestroy does NOT cancel: stopSelf() below destroys the service and
+        // would cancel [scope] before the stops run. Not runBlocking either: cabin.stop() does
+        // withContext(Dispatchers.Main), which would deadlock against a blocked main thread.
+        cleanupScope.launch {
             withTimeoutOrNull(STOP_TIMEOUT_MS) {
                 wakeWord.stop()
                 cabin.stop()
@@ -183,7 +185,7 @@ class CompanionService : Service() {
     }
 
     companion object {
-        private const val STOP_TIMEOUT_MS = 2_000L
+        private const val STOP_TIMEOUT_MS = 5_000L
         private const val CHANNEL_ID = "companion"
         private const val NOTIFICATION_ID = 2001
         private const val WORK_NAME_CAR_CONNECT = "car_connect"

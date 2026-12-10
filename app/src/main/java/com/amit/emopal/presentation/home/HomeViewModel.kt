@@ -1,5 +1,6 @@
 package com.amit.emopal.presentation.home
 
+import kotlinx.coroutines.withTimeoutOrNull
 import com.amit.emopal.data.account.AccountRepository
 import com.amit.emopal.domain.account.allowsCompanion
 import android.Manifest
@@ -276,8 +277,11 @@ class HomeViewModel @Inject constructor(
         transient.value = transient.value.copy(
             listening = false, transcript = null, conversationStatus = null, screenCard = null
         )
-        wakeWord.stop()
-        cabin.stop()
+        // Bounded so a hung stop can't stall the account collector (and the restore behind it).
+        withTimeoutOrNull(5_000) {
+            wakeWord.stop()
+            cabin.stop()
+        }
         CompanionService.stop(context)
     }
 
