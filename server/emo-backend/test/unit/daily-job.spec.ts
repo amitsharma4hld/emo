@@ -64,7 +64,7 @@ describe('DailyJob and UsageRollupJob', () => {
     expect(result.ok).toBe(true);
     expect((await readdir(dir)).sort()).toEqual(['emo-dev-2026-11-27.dump', 'emo-dev-2026-12-10.dump', 'emo-prod-2026-01-01.dump', 'notes.txt']);
     expect(dumped).toHaveLength(1);
-    expect(dumped[0]!.file).toBe(join(dir, 'emo-dev-2026-12-10.dump'));
+    expect(dumped[0]!.file).toBe(join(dir, 'emo-dev-2026-12-10.dump.tmp')); // renamed to .dump on success
     expect(dumped[0]!.url).toBe(process.env.DATABASE_URL);
     const row = await lastRun('daily');
     expect(row.ok).toBe(true);

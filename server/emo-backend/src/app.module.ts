@@ -16,6 +16,7 @@ import {
   systemClock,
 } from './common/tokens';
 import { ENV, type Env, loadEnv } from './config/env';
+import { decodeCaCert } from './database/connection';
 import { DatabaseModule } from './database/database.module';
 import { InternalModule } from './internal/internal.module';
 import { type Dumper, PgDumper } from './jobs/backup';
@@ -48,7 +49,7 @@ function defaultProviders(env: Env): Providers {
     [BIGQUERY]: new BigQueryUsageWarehouse(env),
     [FIREBASE_ADMIN]: new FirebaseAdminClient(env),
     [CLOCK]: systemClock,
-    [DUMPER]: new PgDumper(),
+    [DUMPER]: new PgDumper(decodeCaCert(env.DATABASE_CA_CERT_B64)),
   };
 }
 
