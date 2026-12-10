@@ -1,0 +1,45 @@
+# EMO backend on the shared Oracle VM, as its own compose project in /opt/emo.
+# Reached only through Purely's Caddy over the external network emo_edge (see setup-network.sh).
+# No published ports; never on Purely's internal network.
+#
+#   docker compose up -d                    # emo-api-dev
+#   docker compose --profile prod up -d     # also emo-api-prod
+
+name: emo
+
+x-api: &api
+  restart: unless-stopped
+  networks: [emo_edge]
+  mem_limit: 1g
+  cpus: "1.0"
+  healthcheck:
+    test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/health"]
+    interval: 15s
+    timeout: 3s
+    retries: 5
+  logging:
+    driver: json-file
+    options: { max-size: "20m", max-file: "5" }
+
+services:
+  emo-api-dev:
+    <<: *api
+    image: ghcr.io/amitsharma4hld/emo-backend:${EMO_DEV_TAG:-dev}
+    environment: { APP_ENV: dev }
+    env_file: [./secrets/dev.env]
+    volumes:
+      - /opt/emo/backups/dev:/backups
+
+  emo-api-prod:
+    <<: *api
+    profiles: [prod]
+    image: ghcr.io/amitsharma4hld/emo-backend:${EMO_PROD_TAG:-prod}
+    environment: { APP_ENV: prod }
+    env_file: [./secrets/prod.env]
+    volumes:
+      - /opt/emo/backups/prod:/backups
+
+networks:
+  emo_edge:
+    external: true
+    name: emo_edge

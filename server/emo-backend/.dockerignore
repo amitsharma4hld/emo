@@ -1,0 +1,8 @@
+node_modules
+dist
+.env*
+deploy/oracle
+test
+**/*.spec.ts
+docker-compose.test.yml
+README.md

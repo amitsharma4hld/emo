@@ -1,0 +1,36 @@
+# Rendered to emo.caddy by setup-network.sh (placeholder host), then copied into
+# Purely's /opt/purely/sites/. Deliberately does NOT import Purely's api_defaults snippet: that one
+# caps request bodies at 1MB and POST /v1/sync/push needs up to ~5MB.
+__EMO_DEV_HOST__ {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+	request_body {
+		max_size 6MB
+	}
+	log {
+		output stdout
+		format json
+	}
+	reverse_proxy emo-api-dev:3000
+}
+
+# PROD: once a domain exists, copy the block above with the real hostname and
+# `reverse_proxy emo-api-prod:3000`.
+# api.example.com {
+# 	encode zstd gzip
+# 	header {
+# 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+# 		-Server
+# 	}
+# 	request_body {
+# 		max_size 6MB
+# 	}
+# 	log {
+# 		output stdout
+# 		format json
+# 	}
+# 	reverse_proxy emo-api-prod:3000
+# }
