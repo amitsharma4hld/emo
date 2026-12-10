@@ -4,6 +4,7 @@ import com.amit.emopal.core.DispatcherProvider
 import com.amit.emopal.data.local.PetDao
 import com.amit.emopal.data.mapper.toDomain
 import com.amit.emopal.data.mapper.toEntity
+import com.amit.emopal.data.sync.SyncTrigger
 import com.amit.emopal.domain.model.Pet
 import com.amit.emopal.domain.repository.PetRepository
 import kotlinx.coroutines.flow.Flow
@@ -22,7 +23,8 @@ import javax.inject.Singleton
 @Singleton
 class PetRepositoryImpl @Inject constructor(
     private val petDao: PetDao,
-    private val dispatchers: DispatcherProvider
+    private val dispatchers: DispatcherProvider,
+    private val syncTrigger: SyncTrigger
 ) : PetRepository {
 
     override fun observePet(): Flow<Pet> =
@@ -39,6 +41,7 @@ class PetRepositoryImpl @Inject constructor(
 
     override suspend fun rename(name: String) = withContext(dispatchers.io) {
         petDao.rename(Pet.SINGLETON_ID, name)
+        syncTrigger.poke()
     }
 
     /** IGNORE-on-conflict means a race between two callers can't clone the pet. */

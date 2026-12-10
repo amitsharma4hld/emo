@@ -4,6 +4,7 @@ import com.amit.emopal.core.DispatcherProvider
 import com.amit.emopal.data.local.AchievementEntity
 import com.amit.emopal.data.local.CompanionStatsEntity
 import com.amit.emopal.data.local.JournalDao
+import com.amit.emopal.data.sync.SyncTrigger
 import com.amit.emopal.domain.model.Achievement
 import com.amit.emopal.domain.model.CompanionStats
 import com.amit.emopal.domain.ports.CompanionJournal
@@ -17,7 +18,8 @@ import javax.inject.Singleton
 @Singleton
 class CompanionJournalImpl @Inject constructor(
     private val dao: JournalDao,
-    private val dispatchers: DispatcherProvider
+    private val dispatchers: DispatcherProvider,
+    private val syncTrigger: SyncTrigger
 ) : CompanionJournal {
 
     override fun observeStats(): Flow<CompanionStats> =
@@ -29,7 +31,7 @@ class CompanionJournalImpl @Inject constructor(
 
     override suspend fun update(mutate: (CompanionStats) -> CompanionStats): CompanionStats =
         withContext(dispatchers.io) {
-            dao.updateStats { entity -> mutate(entity.toDomain()).toEntity() }.toDomain()
+            dao.updateStats { entity -> mutate(entity.toDomain()).toEntity() }.toDomain().also { syncTrigger.poke() }
         }
 
     override fun observeUnlocked(): Flow<List<UnlockedAchievement>> =
@@ -47,7 +49,7 @@ class CompanionJournalImpl @Inject constructor(
     }
 
     override suspend fun unlock(achievement: Achievement, at: Long): Boolean = withContext(dispatchers.io) {
-        dao.insertAchievement(AchievementEntity(achievement.name, at)) != -1L
+        (dao.insertAchievement(AchievementEntity(achievement.name, at)) != -1L).also { if (it) syncTrigger.poke() }
     }
 
     private fun CompanionStatsEntity.toDomain() = CompanionStats(

@@ -6,7 +6,9 @@ import androidx.work.Configuration
 import com.amit.emopal.data.account.FirebaseBootstrap
 import com.amit.emopal.domain.billing.PlanLimitsSource
 import com.amit.emopal.domain.ports.Entitlements
+import com.amit.emopal.data.sync.SyncCoordinator
 import com.amit.emopal.service.FillerRecordingWorker
+import com.amit.emopal.service.SyncWorker
 import com.google.firebase.FirebaseApp
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
@@ -24,6 +26,8 @@ class EmoPalApp : Application(), Configuration.Provider {
 
     @Inject lateinit var entitlements: Entitlements
 
+    @Inject lateinit var syncCoordinator: SyncCoordinator
+
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
@@ -37,6 +41,8 @@ class EmoPalApp : Application(), Configuration.Provider {
         appScope.launch { planLimits.refresh() }
         appScope.launch { entitlements.refresh() }
         FillerRecordingWorker.enqueue(this)
+        syncCoordinator.start(appScope)
+        SyncWorker.schedule(this)
     }
 
     override val workManagerConfiguration: Configuration

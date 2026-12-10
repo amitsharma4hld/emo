@@ -41,4 +41,24 @@ interface MemoryDao {
 
     @Query("DELETE FROM person")
     suspend fun deleteAllPeople()
+
+    // Sync (data/sync/SyncSources.kt).
+    @Query("SELECT * FROM person")
+    suspend fun allPeople(): List<PersonEntity>
+
+    @Query(
+        "SELECT f.id, f.personId, p.name AS personName, f.category, f.fact, f.createdAt " +
+            "FROM memory_fact f LEFT JOIN person p ON p.id = f.personId"
+    )
+    suspend fun allFacts(): List<MemoryFactWithPerson>
+
+    @Query(
+        "SELECT * FROM memory_fact WHERE personId IS :personId AND category = :category " +
+            "AND fact = :fact AND createdAt = :createdAt LIMIT 1"
+    )
+    suspend fun findFact(personId: Long?, category: String, fact: String, createdAt: Long): MemoryFactEntity?
+
+    /** Facts attached to the person go too (ON DELETE CASCADE). */
+    @Query("DELETE FROM person WHERE id = :id")
+    suspend fun deletePerson(id: Long)
 }

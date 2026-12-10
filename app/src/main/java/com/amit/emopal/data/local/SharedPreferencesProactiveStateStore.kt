@@ -1,6 +1,7 @@
 package com.amit.emopal.data.local
 
 import android.content.Context
+import com.amit.emopal.data.sync.SyncTrigger
 import com.amit.emopal.domain.model.ConversationLanguage
 import com.amit.emopal.domain.model.DrivePersona
 import com.amit.emopal.domain.ports.ProactiveStateStore
@@ -10,7 +11,8 @@ import javax.inject.Singleton
 
 @Singleton
 class SharedPreferencesProactiveStateStore @Inject constructor(
-    @ApplicationContext context: Context
+    @ApplicationContext context: Context,
+    private val syncTrigger: SyncTrigger
 ) : ProactiveStateStore {
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -31,12 +33,14 @@ class SharedPreferencesProactiveStateStore @Inject constructor(
 
     override fun setAutoLaunchEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_AUTO_LAUNCH_ENABLED, enabled).apply()
+        syncTrigger.poke()
     }
 
     override fun autoLaunchDelaySeconds(): Int = prefs.getInt(KEY_AUTO_LAUNCH_DELAY_SECONDS, DEFAULT_AUTO_LAUNCH_DELAY_SECONDS)
 
     override fun setAutoLaunchDelaySeconds(seconds: Int) {
         prefs.edit().putInt(KEY_AUTO_LAUNCH_DELAY_SECONDS, seconds).apply()
+        syncTrigger.poke()
     }
 
     override fun persona(): DrivePersona =
@@ -46,6 +50,7 @@ class SharedPreferencesProactiveStateStore @Inject constructor(
 
     override fun setPersona(persona: DrivePersona) {
         prefs.edit().putString(KEY_PERSONA, persona.name).apply()
+        syncTrigger.poke()
     }
 
     override fun conversationLanguage(): ConversationLanguage =
@@ -55,12 +60,14 @@ class SharedPreferencesProactiveStateStore @Inject constructor(
 
     override fun setConversationLanguage(language: ConversationLanguage) {
         prefs.edit().putString(KEY_CONVERSATION_LANGUAGE, language.name).apply()
+        syncTrigger.poke()
     }
 
     override fun screenCardsEnabled(): Boolean = prefs.getBoolean(KEY_SCREEN_CARDS_ENABLED, true)
 
     override fun setScreenCardsEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_SCREEN_CARDS_ENABLED, enabled).apply()
+        syncTrigger.poke()
     }
 
     private companion object {

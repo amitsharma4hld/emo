@@ -115,4 +115,8 @@ interface CabinMemberDao {
 
     @Query("DELETE FROM cabin_member WHERE id = :id")
     suspend fun deleteMember(id: String)
+
+    // Sync (data/sync/SyncSources.kt).
+    @Query("SELECT * FROM cabin_member")
+    suspend fun allMembers(): List<CabinMemberEntity>
 }

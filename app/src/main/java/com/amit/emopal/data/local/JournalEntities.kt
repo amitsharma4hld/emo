@@ -66,4 +66,17 @@ interface JournalDao {
     /** IGNORE, not REPLACE: the first unlock time is the one worth keeping. Returns -1 on conflict. */
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertAchievement(achievement: AchievementEntity): Long
+
+    // Sync (data/sync/SyncSources.kt).
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAchievement(achievement: AchievementEntity)
+
+    @Query("DELETE FROM companion_stats")
+    suspend fun deleteStats()
+
+    @Query("DELETE FROM achievement WHERE name = :name")
+    suspend fun deleteAchievement(name: String)
+
+    @Query("DELETE FROM achievement")
+    suspend fun deleteAllAchievements()
 }

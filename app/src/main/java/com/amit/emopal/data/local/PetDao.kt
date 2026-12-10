@@ -20,4 +20,8 @@ interface PetDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertIfAbsent(pet: PetEntity)
+
+    /** Sync: a pulled pet name. */
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(pet: PetEntity)
 }

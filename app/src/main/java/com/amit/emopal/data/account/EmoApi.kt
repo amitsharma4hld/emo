@@ -3,6 +3,7 @@ package com.amit.emopal.data.account
 import com.amit.emopal.domain.account.ApiResult
 import com.amit.emopal.domain.account.Me
 import com.amit.emopal.domain.account.SyncRecord
+import com.amit.emopal.data.sync.SyncBackend
 import com.amit.emopal.domain.ports.AuthSession
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -18,7 +19,7 @@ import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 
 /** The EMO backend client. Tokens go only in the Authorization header and are never logged. */
-class EmoApi(baseUrl: String, http: OkHttpClient, private val auth: AuthSession) : AccountBackend {
+class EmoApi(baseUrl: String, http: OkHttpClient, private val auth: AuthSession) : AccountBackend, SyncBackend {
     private val base = baseUrl.trim().trimEnd('/')
     private val http = http.newBuilder()
         .connectTimeout(5, TimeUnit.SECONDS)
@@ -36,15 +37,15 @@ class EmoApi(baseUrl: String, http: OkHttpClient, private val auth: AuthSession)
     suspend fun putDevice(fcmToken: String, appVersion: String): ApiResult<Unit> =
         call("PUT", "/v1/me/device", json.encodeToString(DeviceBody.serializer(), DeviceBody(fcmToken, appVersion)), null)
 
-    suspend fun deleteAccount(): ApiResult<Unit> = call("DELETE", "/v1/me", null, null)
+    override suspend fun deleteAccount(): ApiResult<Unit> = call("DELETE", "/v1/me", null, null)
 
     override suspend fun verifyPurchase(token: String): ApiResult<Me> =
         call("POST", "/v1/subscriptions/verify", json.encodeToString(VerifyBody.serializer(), VerifyBody(token)), Me.serializer())
 
-    suspend fun syncPush(records: List<SyncRecord>): ApiResult<PushResult> =
+    override suspend fun syncPush(records: List<SyncRecord>): ApiResult<PushResult> =
         call("POST", "/v1/sync/push", json.encodeToString(PushBody.serializer(), PushBody(records)), PushResult.serializer())
 
-    suspend fun syncPull(since: String?): ApiResult<PullResult> =
+    override suspend fun syncPull(since: String?): ApiResult<PullResult> =
         call("GET", "/v1/sync/pull", null, PullResult.serializer(), query = since?.let { "since" to it })
 
     /** [ok] null means the success response has no body (204) and the result is Unit. */

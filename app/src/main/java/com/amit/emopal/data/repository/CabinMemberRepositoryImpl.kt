@@ -9,6 +9,7 @@ import com.amit.emopal.data.local.CabinMemberEntity
 import com.amit.emopal.data.local.CabinMemberWithSampleCount
 import com.amit.emopal.data.local.toByteArray
 import com.amit.emopal.data.local.toFloatArray
+import com.amit.emopal.data.sync.SyncTrigger
 import com.amit.emopal.domain.identity.CabinMember
 import com.amit.emopal.domain.identity.FaceEmbedding
 import com.amit.emopal.domain.ports.CabinMemberRepository
@@ -30,7 +31,8 @@ class CabinMemberRepositoryImpl @Inject constructor(
     private val dao: CabinMemberDao,
     private val faceEmbedder: FaceEmbedder,
     private val dispatchers: DispatcherProvider,
-    private val clock: Clock
+    private val clock: Clock,
+    private val syncTrigger: SyncTrigger
 ) : CabinMemberRepository {
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -56,11 +58,13 @@ class CabinMemberRepositoryImpl @Inject constructor(
                 updatedAt = now
             )
             dao.insertMember(entity)
+            syncTrigger.poke()
             CabinMember(entity.id, entity.name, entity.relationship, 0, null, now, now)
         }
 
     override suspend fun rename(id: String, name: String, relationship: String?) = withContext(dispatchers.io) {
         dao.renameMember(id, name, relationship, clock.now())
+        syncTrigger.poke()
     }
 
     override suspend fun addSample(memberId: String, imageUri: String): FaceEmbedder.Outcome {
@@ -83,6 +87,7 @@ class CabinMemberRepositoryImpl @Inject constructor(
                 val promoted = promoteToThumbnail(memberId, outcome.croppedImagePath)
                 dao.setThumbnail(memberId, promoted, clock.now())
             }
+            syncTrigger.poke() // faceRegistered may have turned true
         }
         return outcome
     }
@@ -90,6 +95,7 @@ class CabinMemberRepositoryImpl @Inject constructor(
     override suspend fun deleteMember(id: String) = withContext(dispatchers.io) {
         dao.thumbnailPath(id)?.let { File(it).delete() }
         dao.deleteMemberCascading(id)
+        syncTrigger.poke()
     }
 
     override suspend fun embeddingsSnapshot(): List<Pair<String, FaceEmbedding>> = withContext(dispatchers.io) {

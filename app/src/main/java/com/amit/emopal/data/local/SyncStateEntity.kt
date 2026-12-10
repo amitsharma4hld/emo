@@ -38,4 +38,8 @@ interface SyncStateDao {
 
     @Query("DELETE FROM sync_state")
     suspend fun clear()
+
+    /** Only if the row still holds the version that was pushed (a newer local edit stays unpushed). */
+    @Query("UPDATE sync_state SET pushed = 1 WHERE kind = :kind AND uuid = :uuid AND updatedAt = :updatedAt AND deleted = :deleted")
+    suspend fun markPushed(kind: String, uuid: String, updatedAt: Long, deleted: Boolean)
 }

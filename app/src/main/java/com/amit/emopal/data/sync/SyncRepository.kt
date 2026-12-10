@@ -1,0 +1,334 @@
+package com.amit.emopal.data.sync
+
+import android.content.SharedPreferences
+import android.util.Log
+import com.amit.emopal.data.account.PullResult
+import com.amit.emopal.data.account.PushResult
+import com.amit.emopal.data.local.SyncStateDao
+import com.amit.emopal.data.local.SyncStateEntity
+import com.amit.emopal.domain.account.AccountState
+import com.amit.emopal.domain.account.ApiResult
+import com.amit.emopal.domain.account.SyncRecord
+import com.amit.emopal.domain.ports.AuthSession
+import com.amit.emopal.domain.sync.Apply
+import com.amit.emopal.domain.sync.SyncEngine
+import com.amit.emopal.domain.sync.SyncTime
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
+
+/** The backend calls sync needs; [com.amit.emopal.data.account.EmoApi] implements it, tests fake it. */
+interface SyncBackend {
+    suspend fun syncPush(records: List<SyncRecord>): ApiResult<PushResult>
+    suspend fun syncPull(since: String?): ApiResult<PullResult>
+    suspend fun deleteAccount(): ApiResult<Unit>
+}
+
+/** Per-phone sync bookkeeping (prefs file [PrefsSyncStore.NAME]); wiped on sign-out. */
+interface SyncStore : FaceFlags {
+    /** Whether this uid has completed a first pull on this phone (the restore question is behind it). */
+    fun hasSynced(uid: String): Boolean
+    fun lastSince(uid: String): String?
+    /** Also marks [uid] as synced. */
+    fun setLastSince(uid: String, since: String?)
+    /** The uid whose data the local tables hold, or null if none has synced yet. */
+    fun owner(): String?
+    fun setOwner(uid: String)
+    /** Pulled records that couldn't be applied yet (a fact before its person). */
+    fun pending(): List<SyncRecord>
+    fun setPending(records: List<SyncRecord>)
+}
+
+class PrefsSyncStore(private val prefs: SharedPreferences) : SyncStore {
+    override fun hasSynced(uid: String) = prefs.getBoolean("synced:$uid", false)
+    override fun lastSince(uid: String): String? = prefs.getString("lastSince:$uid", null)
+    override fun setLastSince(uid: String, since: String?) {
+        prefs.edit().putBoolean("synced:$uid", true)
+            .apply { if (since == null) remove("lastSince:$uid") else putString("lastSince:$uid", since) }
+            .apply()
+    }
+    override fun owner(): String? = prefs.getString(KEY_OWNER, null)
+    override fun setOwner(uid: String) { prefs.edit().putString(KEY_OWNER, uid).apply() }
+    override fun pending(): List<SyncRecord> = prefs.getString(KEY_PENDING, null)
+        ?.let { runCatching { json.decodeFromString(LIST, it) }.getOrNull() }
+        .orEmpty()
+    override fun setPending(records: List<SyncRecord>) {
+        prefs.edit().apply { if (records.isEmpty()) remove(KEY_PENDING) else putString(KEY_PENDING, json.encodeToString(LIST, records)) }.apply()
+    }
+    override fun pulledFaceRegistered(uuid: String) = prefs.getBoolean("face:$uuid", false)
+    override fun setPulledFaceRegistered(uuid: String, value: Boolean?) {
+        prefs.edit().apply { if (value == null) remove("face:$uuid") else putBoolean("face:$uuid", value) }.apply()
+    }
+
+    companion object {
+        const val NAME = "sync"
+        private const val KEY_OWNER = "owner"
+        private const val KEY_PENDING = "pending"
+        private val LIST = ListSerializer(SyncRecord.serializer())
+        private val json = Json { ignoreUnknownKeys = true }
+    }
+}
+
+/** Clears personal data on this phone; see [LocalDataWiper]. */
+interface LocalWipe {
+    /** [keepAccount]: keep the signed-in account's own prefs (used when another account's data is found). */
+    suspend fun wipeAll(keepAccount: Boolean = false)
+}
+
+sealed interface SyncResult {
+    data object Ok : SyncResult
+    /** Not signed in and Active (DebugBypass, signed out, suspended, checking): nothing done. */
+    data object NotActive : SyncResult
+    /** First sync with data on both sides, but no one to ask (background); nothing changed. */
+    data object NeedsRestoreDecision : SyncResult
+    /** The account changed (or signed out) mid-sync; the rest was dropped. */
+    data object Aborted : SyncResult
+    data class Failed(val reason: String) : SyncResult
+}
+
+enum class SignOutResult { Done, NeedsConfirmation }
+
+private enum class RestoreChoice { Restore, KeepLocal, Abort }
+
+/**
+ * Syncs the owner's data with the account (snapshot diff, see [SyncEngine]):
+ * 1. diff live rows against sync_state and save it (local edits are stamped before anything is pulled),
+ * 2. pull every page, applying records newer than what we have,
+ * 3. push the diff in batches of ≤ 500; accepted rows are marked pushed, rejected ones take the server's copy.
+ * One sync at a time. Every network answer is dropped if the signed-in uid changed during the call.
+ */
+class SyncRepository(
+    private val auth: AuthSession,
+    private val accountState: StateFlow<AccountState>,
+    private val backend: SyncBackend,
+    private val stateDao: SyncStateDao,
+    sources: List<SyncSource>,
+    private val store: SyncStore,
+    private val wiper: LocalWipe,
+    private val clock: () -> Long,
+    private val log: (String) -> Unit = { Log.w(TAG, it) },
+) {
+    /** Applied in this order, so a person lands before the facts that point at it. */
+    private val sources = sources.sortedBy { if (it.kind == SyncKinds.MEMORY_FACT) 1 else 0 }
+    private val byKind = sources.associateBy { it.kind }
+    private val mutex = Mutex()
+
+    private val _restorePrompt = MutableStateFlow(false)
+    /** True while "Restore your EMO from your account?" waits for [answerRestore]. */
+    val restorePrompt: StateFlow<Boolean> = _restorePrompt.asStateFlow()
+    @Volatile private var restoreAnswer: CompletableDeferred<RestoreChoice>? = null
+
+    fun answerRestore(restore: Boolean) {
+        restoreAnswer?.complete(if (restore) RestoreChoice.Restore else RestoreChoice.KeepLocal)
+    }
+
+    /** The account left Active (or is signing out) while the question was open: drop that sync. */
+    fun abortRestorePrompt() {
+        restoreAnswer?.complete(RestoreChoice.Abort)
+    }
+
+    /** [allowPrompt] false (worker, sign-out): a first sync that needs the restore question does nothing. */
+    suspend fun sync(allowPrompt: Boolean = true): SyncResult = mutex.withLock {
+        if (accountState.value !is AccountState.Active) return@withLock SyncResult.NotActive
+        val uid = auth.uid.value ?: return@withLock SyncResult.NotActive
+        val owner = store.owner()
+        if (owner != null && owner != uid) {
+            // Another account's data is still here (signed out without our wipe): never mix or upload it.
+            log("sync: local data belongs to another account; wiping it")
+            wiper.wipeAll(keepAccount = true)
+        }
+        if (!store.hasSynced(uid)) firstSync(uid, allowPrompt)?.let { return@withLock it }
+        store.setOwner(uid)
+
+        // 1. Record local edits first, so a pulled record only wins if it's newer than them.
+        val diff = SyncEngine.diff(sources.flatMap { it.rows() }, stateDao.all().map { it.toDomain() }, clock())
+        stateDao.upsertAll(diff.newState.map(SyncStateEntity::from))
+
+        // 2. Pull everything new.
+        var since = store.lastSince(uid)
+        val deferred = store.pending().toMutableList()
+        while (true) {
+            val page = ok(backend.syncPull(since), uid) { return@withLock it }
+            applyAll(page.records, deferred)
+            since = page.nextSince ?: since
+            store.setPending(deferred)
+            store.setLastSince(uid, since)
+            if (!page.more) break
+        }
+        retryDeferred(deferred)
+
+        // 3. Push what is still ours to push (a newer pulled copy replaced some diff rows).
+        val outgoing = (diff.upserts + diff.tombstones).filter { stillCurrent(it) && sendable(it) }
+        for (batch in outgoing.chunked(MAX_BATCH)) {
+            val result = ok(backend.syncPush(batch), uid) { return@withLock it }
+            val byId = batch.associateBy { it.id }
+            for (id in result.accepted) {
+                val r = byId[id] ?: continue
+                stateDao.markPushed(r.kind, r.id, SyncTime.parse(r.updatedAt) ?: continue, r.deleted)
+            }
+            // The server kept a copy at least as new as ours: it wins.
+            for (r in result.rejected) applyRecord(r, force = true)
+        }
+        SyncResult.Ok
+    }
+
+    /**
+     * First sync of this uid on this phone. Returns null to carry on with the normal sync, or a final result.
+     * Server has live records: local driver data too → ask (Yes replaces local, No keeps it and merges);
+     * no local driver data → take the server's copy without asking (so default settings and the newborn
+     * pet never overwrite the account's). Server empty → normal sync uploads local data.
+     */
+    private suspend fun firstSync(uid: String, allowPrompt: Boolean): SyncResult? {
+        val first = ok(backend.syncPull(null), uid) { return it }
+        if (first.records.none { !it.deleted }) return null
+        val replaceLocal = if (sources.any { it.hasUserData() }) {
+            if (!allowPrompt) return SyncResult.NeedsRestoreDecision
+            when (ask()) {
+                RestoreChoice.Restore -> true
+                RestoreChoice.KeepLocal -> return null
+                RestoreChoice.Abort -> return SyncResult.Aborted
+            }
+        } else false
+        if (auth.uid.value != uid) return SyncResult.Aborted
+        val pages = mutableListOf(first)
+        while (pages.last().more) pages += ok(backend.syncPull(pages.last().nextSince), uid) { return it }
+
+        stateDao.clear()
+        if (replaceLocal) {
+            val keep = pages.flatMap { it.records }.filter { !it.deleted }.groupBy({ it.kind }, { it.id })
+            for (s in sources.reversed()) s.clear(keep[s.kind].orEmpty().toSet()) // facts before people
+        }
+        store.setOwner(uid)
+        var since: String? = null
+        val deferred = store.pending().toMutableList()
+        for (page in pages) {
+            applyAll(page.records, deferred)
+            since = page.nextSince ?: since
+            store.setPending(deferred)
+            store.setLastSince(uid, since)
+        }
+        retryDeferred(deferred)
+        return null
+    }
+
+    private suspend fun ask(): RestoreChoice {
+        val answer = CompletableDeferred<RestoreChoice>()
+        restoreAnswer = answer
+        _restorePrompt.value = true
+        try {
+            return answer.await()
+        } finally {
+            _restorePrompt.value = false
+            restoreAnswer = null
+        }
+    }
+
+    /** The Ok value, or [onFail] with Aborted (uid changed during the call) / Failed. */
+    private inline fun <T> ok(result: ApiResult<T>, uid: String, onFail: (SyncResult) -> Nothing): T {
+        if (auth.uid.value != uid) onFail(SyncResult.Aborted)
+        return (result as? ApiResult.Ok)?.value ?: onFail(SyncResult.Failed(result.toString()))
+    }
+
+    private suspend fun applyAll(records: List<SyncRecord>, deferred: MutableList<SyncRecord>) {
+        for (r in records.sortedBy { if (it.kind == SyncKinds.MEMORY_FACT) 1 else 0 }) {
+            deferred.removeAll { it.kind == r.kind && it.id == r.id }
+            if (applyRecord(r, force = false)) deferred += r
+        }
+    }
+
+    private suspend fun retryDeferred(deferred: MutableList<SyncRecord>) {
+        if (deferred.isEmpty()) return
+        val still = deferred.filter { applyRecord(it, force = false) }
+        if (still.isNotEmpty()) log("sync: ${still.size} record(s) wait for their person")
+        store.setPending(still)
+    }
+
+    /** Applies one server record; [force] skips the newer-than check (a rejected push). True if deferred. */
+    private suspend fun applyRecord(r: SyncRecord, force: Boolean): Boolean {
+        val source = byKind[r.kind] ?: return false // a kind this app doesn't own (profile, onboarding)
+        val state = stateDao.find(r.kind, r.id)?.toDomain()
+        when (val decision = SyncEngine.applyPulled(r, if (force) null else state)) {
+            Apply.Invalid -> log("sync: skipped ${r.kind} ${r.id}: bad updatedAt")
+            Apply.Ignore -> Unit
+            is Apply.Upsert -> when (val applied = source.upsert(r)) {
+                is SourceApply.Applied -> save(SyncEngine.stateAfterApply(r, applied.localKey))
+                SourceApply.Deferred -> return true
+                SourceApply.Skipped -> log("sync: skipped ${r.kind} ${r.id}: payload not applicable")
+            }
+            is Apply.Delete -> {
+                val key = state?.localKey ?: source.rows().firstOrNull { it.uuid == r.id }?.localKey
+                if (key != null) source.delete(key)
+                save(SyncEngine.stateAfterApply(decision.record, key ?: ""))
+            }
+        }
+        return false
+    }
+
+    private suspend fun save(state: com.amit.emopal.domain.sync.SyncState) = stateDao.upsertAll(listOf(SyncStateEntity.from(state)))
+
+    /** Still the version sync_state holds (a pulled or rejected copy may have replaced it). */
+    private suspend fun stillCurrent(r: SyncRecord): Boolean {
+        val s = stateDao.find(r.kind, r.id) ?: return false
+        return s.deleted == r.deleted && s.updatedAt == SyncTime.parse(r.updatedAt)
+    }
+
+    /** Backend limits: payload ≤ 8 KB, cabin member name/relationship lengths. Logs kind + id only. */
+    private fun sendable(r: SyncRecord): Boolean {
+        if (r.deleted) return true
+        if (r.payload.toString().toByteArray(Charsets.UTF_8).size > MAX_PAYLOAD_BYTES) {
+            log("sync: not sent ${r.kind} ${r.id}: payload over 8 KB")
+            return false
+        }
+        if (r.kind == SyncKinds.CABIN_MEMBER) {
+            val name = (r.payload["name"] as? kotlinx.serialization.json.JsonPrimitive)?.content.orEmpty()
+            val rel = (r.payload["relationship"] as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content
+            if (name.isEmpty() || name.length > CabinMemberSyncSource.MAX_NAME || (rel?.length ?: 0) > CabinMemberSyncSource.MAX_RELATIONSHIP) {
+                log("sync: not sent ${r.kind} ${r.id}: name or relationship too long")
+                return false
+            }
+        }
+        return true
+    }
+
+    /**
+     * Final sync (20 s at most), then sign out and wipe. Anything short of a clean sync returns
+     * [SignOutResult.NeedsConfirmation] and changes nothing; the UI then offers [signOutAnyway].
+     */
+    suspend fun signOut(): SignOutResult {
+        val result = withTimeoutOrNull(SIGN_OUT_SYNC_TIMEOUT_MS) { sync(allowPrompt = false) }
+        if (result != SyncResult.Ok) return SignOutResult.NeedsConfirmation
+        signOutAnyway()
+        return SignOutResult.Done
+    }
+
+    /** Signs out (the companion stops as the account leaves Active) and wipes this phone's personal data. */
+    suspend fun signOutAnyway() {
+        abortRestorePrompt()
+        mutex.withLock {
+            auth.signOut()
+            wiper.wipeAll()
+        }
+    }
+
+    /** Deletes the account on the server; only on success signs out and wipes (no final sync). */
+    suspend fun deleteAccount(): Boolean {
+        val uid = auth.uid.value ?: return false
+        val result = backend.deleteAccount()
+        if (auth.uid.value != uid || result !is ApiResult.Ok) return false
+        signOutAnyway()
+        return true
+    }
+
+    companion object {
+        private const val TAG = "EmoSync"
+        const val MAX_BATCH = 500
+        const val MAX_PAYLOAD_BYTES = 8 * 1024
+        const val SIGN_OUT_SYNC_TIMEOUT_MS = 20_000L
+    }
+}
