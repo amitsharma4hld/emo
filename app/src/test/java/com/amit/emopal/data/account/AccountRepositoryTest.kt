@@ -6,6 +6,8 @@ import com.amit.emopal.domain.account.ApiResult
 import com.amit.emopal.domain.account.CachedMe
 import com.amit.emopal.domain.account.Me
 import com.amit.emopal.domain.account.MeUser
+import com.amit.emopal.domain.account.LanguageChoice
+import com.amit.emopal.domain.model.ConversationLanguage
 import com.amit.emopal.domain.ports.AuthSession
 import com.amit.emopal.domain.ports.SignInResult
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -31,6 +33,12 @@ class AccountRepositoryTest {
 
     private class FakeBackend(val answers: ArrayDeque<ApiResult<Me>> = ArrayDeque()) : AccountBackend {
         var calls = 0
+        val patches = mutableListOf<ProfilePatch>()
+        var patchAnswer: ApiResult<Me> = ApiResult.Unavailable("io")
+        override suspend fun updateProfile(patch: ProfilePatch): ApiResult<Me> {
+            patches += patch
+            return patchAnswer
+        }
         override suspend fun signIn(): ApiResult<Me> {
             calls++
             return if (answers.size > 1) answers.removeFirst() else answers.first()
@@ -40,6 +48,14 @@ class AccountRepositoryTest {
     private class MemoryStore : AccountStore {
         var cached: CachedMe? = null
         var suspendedUid: String? = null
+        val asked = mutableSetOf<String>()
+        val pending = mutableMapOf<String, String>()
+        override fun languageAsked(uid: String) = uid in asked
+        override fun setLanguageAsked(uid: String) { asked += uid }
+        override fun pendingLanguage(uid: String) = pending[uid]
+        override fun setPendingLanguage(uid: String, value: String?) {
+            if (value == null) pending.remove(uid) else pending[uid] = value
+        }
         override fun loadCached() = cached
         override fun saveCached(cached: CachedMe) { this.cached = cached }
         override fun isSuspended(uid: String) = suspendedUid == uid
@@ -50,11 +66,20 @@ class AccountRepositoryTest {
 
     private fun me() = Me(user = MeUser(uid = "u1"), plan = "free", planSource = "none")
 
+    private class FakeLocalLanguage(var value: ConversationLanguage = ConversationLanguage.DEFAULT) : LocalLanguage {
+        override fun get() = value
+        override fun set(language: ConversationLanguage) { value = language }
+    }
+
+    private val local = FakeLocalLanguage()
+
     private fun TestScope.repo(
         auth: AuthSession, backend: AccountBackend, store: AccountStore, debug: Boolean = false,
     ) = AccountRepository(
-        auth, backend, store, CoroutineScopeOf(this), { testScheduler.currentTime }, debug
+        auth, backend, store, CoroutineScopeOf(this), { testScheduler.currentTime }, debug, local
     )
+
+    private fun meWith(language: String?) = Me(user = MeUser(uid = "u1", language = language), plan = "free", planSource = "none")
 
     @Suppress("FunctionName")
     private fun CoroutineScopeOf(scope: TestScope) = scope.backgroundScope
@@ -158,6 +183,7 @@ class AccountRepositoryTest {
         val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
         val backend = object : AccountBackend {
             override suspend fun signIn(): ApiResult<Me> { gate.await(); return ApiResult.Suspended }
+            override suspend fun updateProfile(patch: ProfilePatch): ApiResult<Me> = ApiResult.Unavailable("x")
         }
         val store = MemoryStore()
         val auth = FakeAuth()
@@ -194,5 +220,103 @@ class AccountRepositoryTest {
         runCurrent()
         r.refresh()
         assertEquals(2, backend.calls)
+    }
+
+    // ---- language ----
+
+    @Test fun promptDueForActiveWithNoLanguageUntilChosen() = runTest(StandardTestDispatcher()) {
+        val backend = FakeBackend(ArrayDeque(listOf(ApiResult.Ok(me()))))
+        val r = repo(FakeAuth(), backend, MemoryStore())
+        runCurrent()
+        assertTrue(r.needsLanguageChoice.value)
+        backend.patchAnswer = ApiResult.Ok(meWith("hinglish"))
+        r.setLanguage(LanguageChoice.HINGLISH)
+        assertEquals(false, r.needsLanguageChoice.value)
+    }
+
+    @Test fun promptNotDueWhenServerHasLanguage() = runTest(StandardTestDispatcher()) {
+        val r = repo(FakeAuth(), FakeBackend(ArrayDeque(listOf(ApiResult.Ok(meWith("english"))))), MemoryStore())
+        runCurrent()
+        assertEquals(false, r.needsLanguageChoice.value)
+    }
+
+    @Test fun promptNotDueInDebugBypass() = runTest(StandardTestDispatcher()) {
+        val r = repo(FakeAuth(configured = false), FakeBackend(ArrayDeque(listOf(ApiResult.Ok(me())))), MemoryStore(), debug = true)
+        r.continueWithoutAccount()
+        assertEquals(false, r.needsLanguageChoice.value)
+    }
+
+    @Test fun setLanguageSavesLocallyPatchesAndAppliesReturnedMe() = runTest(StandardTestDispatcher()) {
+        val store = MemoryStore()
+        val backend = FakeBackend(ArrayDeque(listOf(ApiResult.Ok(me()))))
+        val r = repo(FakeAuth(), backend, store)
+        runCurrent()
+        backend.patchAnswer = ApiResult.Ok(meWith("english"))
+        r.setLanguage(LanguageChoice.ENGLISH)
+        assertEquals(ConversationLanguage.ENGLISH_INDIA, local.value)
+        assertEquals(listOf(ProfilePatch(language = "english")), backend.patches)
+        assertEquals(AccountState.Active(meWith("english"), offline = false), r.state.value)
+        assertEquals("english", store.cached?.me?.user?.language)
+        assertEquals(null, store.pending["u1"])
+        assertTrue(store.languageAsked("u1"))
+    }
+
+    @Test fun offlineChoiceStaysPendingAndRetriesOnNextRefresh() = runTest(StandardTestDispatcher()) {
+        val store = MemoryStore()
+        val backend = FakeBackend(ArrayDeque(listOf(ApiResult.Ok(me()))))
+        val r = repo(FakeAuth(), backend, store)
+        runCurrent()
+        r.setLanguage(LanguageChoice.HINDI) // patchAnswer = Unavailable
+        assertEquals("hindi", store.pending["u1"])
+        assertTrue(store.languageAsked("u1"))
+        assertEquals(ConversationLanguage.HINDI, local.value)
+
+        backend.patchAnswer = ApiResult.Ok(meWith("hindi"))
+        advanceTimeBy(10_001)
+        r.refresh()
+        assertEquals(2, backend.patches.size)
+        assertEquals(null, store.pending["u1"])
+        assertEquals(AccountState.Active(meWith("hindi"), offline = false), r.state.value)
+    }
+
+    @Test fun restoreAppliesServerLanguageSilentlyWhenFlagUnset() = runTest(StandardTestDispatcher()) {
+        local.value = ConversationLanguage.HINDI
+        val store = MemoryStore()
+        val r = repo(FakeAuth(), FakeBackend(ArrayDeque(listOf(ApiResult.Ok(meWith("english"))))), store)
+        runCurrent()
+        assertEquals(ConversationLanguage.ENGLISH_INDIA, local.value)
+        assertTrue(store.languageAsked("u1"))
+        assertEquals(false, r.needsLanguageChoice.value)
+    }
+
+    @Test fun restoreDoesNotOverrideLocalWhenFlagAlreadySet() = runTest(StandardTestDispatcher()) {
+        local.value = ConversationLanguage.ENGLISH_US
+        val store = MemoryStore().also { it.asked += "u1" }
+        repo(FakeAuth(), FakeBackend(ArrayDeque(listOf(ApiResult.Ok(meWith("hindi"))))), store)
+        runCurrent()
+        assertEquals(ConversationLanguage.ENGLISH_US, local.value)
+    }
+
+    @Test fun settingsChangeIsSentOnlyWhenActiveAndChanged() = runTest(StandardTestDispatcher()) {
+        val backend = FakeBackend(ArrayDeque(listOf(ApiResult.Ok(meWith("hinglish")))))
+        val store = MemoryStore().also { it.asked += "u1" }
+        val r = repo(FakeAuth(), backend, store)
+        runCurrent()
+        local.value = ConversationLanguage.HINDI
+        r.syncLanguageFromSettings(ConversationLanguage.HINDI) // hinglish already covers HINDI
+        assertEquals(0, backend.patches.size)
+        local.value = ConversationLanguage.ENGLISH_US
+        backend.patchAnswer = ApiResult.Ok(meWith("english"))
+        r.syncLanguageFromSettings(ConversationLanguage.ENGLISH_US)
+        assertEquals(listOf(ProfilePatch(language = "english")), backend.patches)
+        assertEquals(ConversationLanguage.ENGLISH_US, local.value) // not rewritten to ENGLISH_INDIA
+    }
+
+    @Test fun settingsChangeIgnoredWhenNotActive() = runTest(StandardTestDispatcher()) {
+        val backend = FakeBackend(ArrayDeque(listOf(ApiResult.Unavailable("io"))))
+        val r = repo(FakeAuth(), backend, MemoryStore())
+        runCurrent()
+        r.syncLanguageFromSettings(ConversationLanguage.ENGLISH_INDIA)
+        assertEquals(0, backend.patches.size)
     }
 }

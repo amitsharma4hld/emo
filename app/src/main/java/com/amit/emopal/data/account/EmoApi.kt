@@ -26,7 +26,7 @@ class EmoApi(baseUrl: String, http: OkHttpClient, private val auth: AuthSession)
 
     override suspend fun signIn(): ApiResult<Me> = call("POST", "/v1/me", null, Me.serializer())
 
-    suspend fun updateProfile(patch: ProfilePatch): ApiResult<Me> =
+    override suspend fun updateProfile(patch: ProfilePatch): ApiResult<Me> =
         call("PATCH", "/v1/me", json.encodeToString(ProfilePatch.serializer(), patch), Me.serializer())
 
     suspend fun putRegion(state: String, city: String): ApiResult<Unit> =

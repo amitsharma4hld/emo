@@ -5,6 +5,9 @@ import com.amit.emopal.domain.ports.AuthSession
 import com.amit.emopal.BuildConfig
 import android.content.Context
 import com.amit.emopal.data.account.AccountRepository
+import com.amit.emopal.data.account.LocalLanguage
+import com.amit.emopal.domain.model.ConversationLanguage
+import com.amit.emopal.domain.ports.ProactiveStateStore
 import com.amit.emopal.data.account.PrefsAccountStore
 import com.amit.emopal.data.account.EmoApi
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -39,6 +42,7 @@ abstract class AccountModule {
             @ApplicationContext context: Context,
             auth: AuthSession,
             api: EmoApi,
+            proactiveState: ProactiveStateStore,
         ): AccountRepository = AccountRepository(
             auth = auth,
             backend = api,
@@ -46,6 +50,10 @@ abstract class AccountModule {
             scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
             clock = System::currentTimeMillis,
             debugBuild = BuildConfig.DEBUG,
+            localLanguage = object : LocalLanguage {
+                override fun get() = proactiveState.conversationLanguage()
+                override fun set(language: ConversationLanguage) = proactiveState.setConversationLanguage(language)
+            },
         )
     }
 }

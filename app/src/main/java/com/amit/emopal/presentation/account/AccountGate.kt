@@ -17,7 +17,11 @@ fun AccountGate(content: @Composable () -> Unit) {
     val error by vm.error.collectAsState()
     val activity = LocalContext.current as Activity
     when (state) {
-        is AccountState.Active, AccountState.DebugBypass -> content()
+        is AccountState.Active, AccountState.DebugBypass -> {
+            content()
+            val needsLanguage by vm.needsLanguageChoice.collectAsState()
+            if (needsLanguage) LanguagePickerDialog(onChoose = vm::chooseLanguage)
+        }
         AccountState.Checking -> CheckingScreen()
         AccountState.Suspended -> SuspendedScreen(onSignOut = vm::signOut)
         AccountState.SignedOut, AccountState.NotConfigured -> SignInScreen(

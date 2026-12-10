@@ -2,6 +2,7 @@ package com.amit.emopal.presentation.settings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.amit.emopal.data.account.AccountRepository
 import com.amit.emopal.data.billing.DebugPlanOverride
 import com.amit.emopal.domain.billing.Plan
 import com.amit.emopal.domain.model.ConversationLanguage
@@ -28,7 +29,8 @@ class SettingsViewModel @Inject constructor(
     private val proactiveState: ProactiveStateStore,
     private val personaController: PersonaController,
     private val cabinMembers: CabinMemberRepository,
-    private val debugPlanOverride: DebugPlanOverride
+    private val debugPlanOverride: DebugPlanOverride,
+    private val accountRepository: AccountRepository,
 ) : ViewModel() {
 
     fun autoLaunchEnabled(): Boolean = proactiveState.autoLaunchEnabled()
@@ -43,7 +45,10 @@ class SettingsViewModel @Inject constructor(
     /** Not voice-settable like persona, and not read mid-session — a plain getter/setter over
      *  [ProactiveStateStore] is enough, same as [autoLaunchEnabled]. */
     fun conversationLanguage(): ConversationLanguage = proactiveState.conversationLanguage()
-    fun setConversationLanguage(language: ConversationLanguage) = proactiveState.setConversationLanguage(language)
+    fun setConversationLanguage(language: ConversationLanguage) {
+        proactiveState.setConversationLanguage(language)
+        viewModelScope.launch { accountRepository.syncLanguageFromSettings(language) }
+    }
 
     /** Read fresh on every tool call, so a plain getter/setter is enough — see
      *  [com.amit.emopal.domain.model.ScreenCard]. */

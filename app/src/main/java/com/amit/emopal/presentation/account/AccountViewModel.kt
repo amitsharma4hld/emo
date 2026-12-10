@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.amit.emopal.BuildConfig
 import com.amit.emopal.data.account.AccountRepository
 import com.amit.emopal.domain.account.AccountState
+import com.amit.emopal.domain.account.LanguageChoice
 import com.amit.emopal.domain.ports.SignInResult
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -25,6 +26,12 @@ class AccountViewModel @Inject constructor(
 
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
+
+    val needsLanguageChoice: StateFlow<Boolean> = repository.needsLanguageChoice
+
+    fun chooseLanguage(choice: LanguageChoice) {
+        viewModelScope.launch { repository.setLanguage(choice) }
+    }
 
     val debugBypassAvailable: Boolean = BuildConfig.DEBUG
 
