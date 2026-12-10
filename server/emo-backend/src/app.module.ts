@@ -1,5 +1,8 @@
 import { DynamicModule, Global, Module } from '@nestjs/common';
 import { APP_FILTER } from '@nestjs/core';
+import { FirebaseAdminClient, FirebaseAdminVerifier } from './auth/firebase-app';
+import type { FirebaseAdmin, FirebaseVerifier } from './auth/firebase-verifier';
+import { BigQueryUsageWarehouse, type UsageWarehouse } from './bigquery/bigquery';
 import { ProblemDetailsFilter } from './common/problem-details.filter';
 import {
   BIGQUERY,
@@ -14,26 +17,26 @@ import {
 import { ENV, type Env, loadEnv } from './config/env';
 import { DatabaseModule } from './database/database.module';
 import { HealthController } from './health/health.controller';
+import { UsersModule } from './users/users.module';
 
 /** Replaceable providers. Tests pass fakes through createApp(overrides); later tasks bind real defaults below. */
 export interface Providers {
-  [FIREBASE_VERIFIER]: unknown;
+  [FIREBASE_VERIFIER]: FirebaseVerifier;
   [PLAY_CLIENT]: unknown;
   [RTDN_VERIFIER]: unknown;
-  [BIGQUERY]: unknown;
-  [FIREBASE_ADMIN]: unknown;
+  [BIGQUERY]: UsageWarehouse;
+  [FIREBASE_ADMIN]: FirebaseAdmin;
   [CLOCK]: Clock;
 }
 
 /** Real defaults; the external-service tokens get their implementations in later tasks (null until then). */
 function defaultProviders(env: Env): Providers {
-  void env;
   return {
-    [FIREBASE_VERIFIER]: null,
+    [FIREBASE_VERIFIER]: new FirebaseAdminVerifier(env),
     [PLAY_CLIENT]: null,
     [RTDN_VERIFIER]: null,
-    [BIGQUERY]: null,
-    [FIREBASE_ADMIN]: null,
+    [BIGQUERY]: new BigQueryUsageWarehouse(env),
+    [FIREBASE_ADMIN]: new FirebaseAdminClient(env),
     [CLOCK]: systemClock,
   };
 }
@@ -58,7 +61,7 @@ export class AppModule {
     const env = loadEnv();
     return {
       module: AppModule,
-      imports: [ProvidersModule.register(env, overrides), DatabaseModule],
+      imports: [ProvidersModule.register(env, overrides), DatabaseModule, UsersModule],
       controllers: [HealthController],
       providers: [{ provide: APP_FILTER, useClass: ProblemDetailsFilter }],
     };
