@@ -15,6 +15,13 @@
       "when": 1796899511715,
       "tag": "0001_users_devices",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796899689439,
+      "tag": "0002_anonymise_queue",
+      "breakpoints": true
     }
   ]
 }

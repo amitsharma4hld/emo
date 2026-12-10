@@ -36,3 +36,11 @@ export const devices = emo.table('devices', {
   appVersion: text('app_version'),
   lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+/** Users whose telemetry could not be anonymised at deletion time (BigQuery rejects UPDATE on streaming-buffer rows). A daily job drains it. */
+export const anonymiseQueue = emo.table('anonymise_queue', {
+  userId: text('user_id').primaryKey(), // deliberately no FK: the user row is already gone
+  requestedAt: timestamp('requested_at', { withTimezone: true }).notNull().defaultNow(),
+  attempts: integer('attempts').notNull().default(0),
+  lastError: text('last_error'),
+});

@@ -6,7 +6,7 @@ import type { UsageWarehouse } from '../bigquery/bigquery';
 import { Errors } from '../common/errors';
 import { BIGQUERY, FIREBASE_ADMIN } from '../common/tokens';
 import { DB, type Database } from '../database/database.module';
-import { devices, users } from '../database/schema';
+import { anonymiseQueue, devices, users } from '../database/schema';
 import { effectivePlanFor, type PlanLimits, type PlanName, type PlanSource } from './plan-limits';
 
 type UserRow = typeof users.$inferSelect;
@@ -95,16 +95,31 @@ export class UsersService {
       });
   }
 
-  /** Deletes the account. Allowed for banned users. Telemetry is anonymised first so a failure leaves everything retryable. */
+  /** Deletes the account. Allowed for banned users. Deletion never waits on BigQuery: a failed anonymisation is queued for a later job. */
   async deleteAccount(uid: string): Promise<void> {
     await this.requireAccount(uid);
-    await this.warehouse.anonymiseUser(uid);
+    await this.anonymiseOrQueue(uid);
     await this.db.delete(users).where(eq(users.id, uid)); // devices cascade
     try {
       await this.firebase.deleteUser(uid);
     } catch (err) {
       // The data is already gone; a leftover sign-in identity just starts a fresh account next time.
       this.logger.warn(`Firebase deleteUser failed for ${uid}: ${(err as Error).message}`);
+    }
+  }
+
+  private async anonymiseOrQueue(uid: string): Promise<void> {
+    await this.db.insert(anonymiseQueue).values({ userId: uid }).onConflictDoNothing();
+    try {
+      await this.warehouse.anonymiseUser(uid);
+      await this.db.delete(anonymiseQueue).where(eq(anonymiseQueue.userId, uid));
+    } catch (err) {
+      const message = (err as Error).message ?? String(err);
+      this.logger.warn(`Anonymise queued for ${uid}: ${message.slice(0, 200)}`);
+      await this.db
+        .update(anonymiseQueue)
+        .set({ attempts: sql`${anonymiseQueue.attempts} + 1`, lastError: message.slice(0, 500) })
+        .where(eq(anonymiseQueue.userId, uid));
     }
   }
 

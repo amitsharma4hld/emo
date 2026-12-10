@@ -33,6 +33,8 @@ describe('/v1/me', () => {
 
   beforeEach(async () => {
     await pool.query('TRUNCATE emo.users CASCADE');
+    await pool.query('TRUNCATE emo.anonymise_queue');
+    warehouse.failWith = null;
     warehouse.anonymised = [];
     admin.deleted = [];
   });
@@ -132,5 +134,21 @@ describe('/v1/me', () => {
     expect((await pool.query('SELECT 1 FROM emo.devices')).rowCount).toBe(0);
     expect(warehouse.anonymised).toEqual(['u1']);
     expect(admin.deleted).toEqual(['u1']);
+  });
+
+  it('removes the anonymise queue row when anonymisation succeeds', async () => {
+    await signUp('u1');
+    expect((await call('DELETE', '/v1/me', 'u1')).statusCode).toBe(204);
+    expect((await pool.query('SELECT 1 FROM emo.anonymise_queue')).rowCount).toBe(0);
+  });
+
+  it('still deletes (204) and queues the uid when the warehouse rejects the anonymisation', async () => {
+    await signUp('u1');
+    warehouse.failWith = new Error('UPDATE not supported on streaming buffer');
+    expect((await call('DELETE', '/v1/me', 'u1')).statusCode).toBe(204);
+    expect((await pool.query('SELECT 1 FROM emo.users')).rowCount).toBe(0);
+    expect(admin.deleted).toEqual(['u1']);
+    const q = (await pool.query('SELECT user_id, attempts, last_error FROM emo.anonymise_queue')).rows;
+    expect(q).toEqual([{ user_id: 'u1', attempts: 1, last_error: 'UPDATE not supported on streaming buffer' }]);
   });
 });

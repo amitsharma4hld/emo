@@ -39,17 +39,17 @@ export class BigQueryUsageWarehouse implements UsageWarehouse {
   }
 
   async anonymiseUser(uid: string): Promise<void> {
-    await this.bq().query({ query: `UPDATE ${this.table} SET user_id = NULL WHERE user_id = @uid`, params: { uid } });
+    await this.bq().query({ query: `UPDATE ${this.table} SET user_id = NULL WHERE user_id = @uid AND received_at IS NOT NULL`, params: { uid } });
   }
 
   async monthToDate(uids?: string[]): Promise<UsageRow[]> {
     const filter = uids ? 'AND user_id IN UNNEST(@uids)' : '';
     const [rows] = await this.bq().query({
-      query: `SELECT user_id AS uid, FORMAT_TIMESTAMP('%Y-%m', TIMESTAMP(started_at)) AS month,
+      query: `SELECT user_id AS uid, FORMAT_TIMESTAMP('%Y-%m', received_at, 'Asia/Kolkata') AS month,
                      SUM(IFNULL(turns, 0)) AS turns, SUM(IFNULL(live_turns, 0)) AS liveTurns, SUM(IFNULL(cost_inr, 0)) AS costInr
               FROM ${this.table}
-              WHERE user_id IS NOT NULL ${filter}
-                AND FORMAT_TIMESTAMP('%Y-%m', TIMESTAMP(started_at)) = FORMAT_TIMESTAMP('%Y-%m', CURRENT_TIMESTAMP())
+              WHERE received_at >= TIMESTAMP_TRUNC(CURRENT_TIMESTAMP(), MONTH, 'Asia/Kolkata')
+                AND user_id IS NOT NULL ${filter}
               GROUP BY uid, month`,
       params: uids ? { uids } : {},
       ...(uids ? { types: { uids: ['STRING'] } } : {}),
