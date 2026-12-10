@@ -68,8 +68,6 @@ class RemotePlanLimits(
     }
 
     override suspend fun refresh() {
-        // The account's own limits came with /v1/me; the public table is for signed-out / bypass builds.
-        if (accountLimits()?.second?.isNotEmpty() == true) return
         val now = clock.now()
         val last = prefs.getString(KEY_FETCHED_AT, null)?.toLongOrNull() ?: 0L
         if (now - last in 0 until REFRESH_INTERVAL_MS) return

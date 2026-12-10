@@ -336,7 +336,7 @@ class AccountRepositoryTest {
         runCurrent()
         val pro = me().copy(plan = "PRO")
         backend.verifyAnswer = ApiResult.Ok(pro)
-        r.verifyPurchase("tok")
+        r.verifyPurchase("u1", "tok")
         assertEquals(AccountState.Active(pro, offline = false), r.state.value)
         assertEquals(pro, store.cached?.me)
     }
@@ -349,7 +349,7 @@ class AccountRepositoryTest {
         runCurrent()
         backend.verifyAnswer = ApiResult.Ok(me().copy(plan = "PRO"))
         backend.onVerify = { auth.uid.value = "u2" }
-        r.verifyPurchase("tok")
+        r.verifyPurchase("u1", "tok")
         assertEquals(me(), store.cached?.me)
         assertTrue(r.state.value !is AccountState.Active || (r.state.value as AccountState.Active).me.plan != "PRO")
     }

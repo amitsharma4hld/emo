@@ -34,7 +34,8 @@ interface AccountBackend {
 interface PurchaseAccount {
     val state: StateFlow<AccountState>
     suspend fun refresh(force: Boolean = false)
-    suspend fun verifyPurchase(token: String): ApiResult<Me>
+    /** Verifies [token] for [uid]; answers Unavailable("account changed") when the signed-in uid isn't [uid]. */
+    suspend fun verifyPurchase(uid: String, token: String): ApiResult<Me>
 }
 
 /** The on-device conversation language (the existing ProactiveStateStore setting). */
@@ -182,8 +183,8 @@ class AccountRepository(
     }
 
     /** Sends a Play purchase token for verification; an Ok answer (the new plan) becomes the account state. */
-    override suspend fun verifyPurchase(token: String): ApiResult<Me> = lock.withLock {
-        val uid = auth.uid.value ?: return@withLock ApiResult.Unauthorized
+    override suspend fun verifyPurchase(uid: String, token: String): ApiResult<Me> = lock.withLock {
+        if (auth.uid.value != uid) return@withLock ApiResult.Unavailable("account changed")
         if (!auth.configured || bypass) return@withLock ApiResult.Unavailable("no account")
         val result = backend.verifyPurchase(token)
         // Signed out (or switched account) while the call was in flight: the answer is stale.
