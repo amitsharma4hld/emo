@@ -1,12 +1,14 @@
-import { type CanActivate, type ExecutionContext, Inject, Injectable } from '@nestjs/common';
-import { Errors } from '../common/errors';
+import { type CanActivate, type ExecutionContext, HttpStatus, Inject, Injectable, Logger } from '@nestjs/common';
+import { AppError, Errors } from '../common/errors';
 import { FIREBASE_VERIFIER } from '../common/tokens';
 import type { AuthedRequest } from './current-user';
-import { type FirebaseVerifier, InvalidTokenError } from './firebase-verifier';
+import { AuthUnavailableError, type FirebaseVerifier, InvalidTokenError } from './firebase-verifier';
 
 /** Bearer Firebase ID token -> req.user. Says who the caller is; whether the account exists or is banned is the service's call. */
 @Injectable()
 export class FirebaseAuthGuard implements CanActivate {
+  private readonly logger = new Logger(FirebaseAuthGuard.name);
+
   constructor(@Inject(FIREBASE_VERIFIER) private readonly verifier: FirebaseVerifier) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -19,10 +21,15 @@ export class FirebaseAuthGuard implements CanActivate {
       req.user = await this.verifier.verify(token);
     } catch (err) {
       if (err instanceof InvalidTokenError) throw invalid();
-      throw err; // verifier outage: a 500, not a bogus "sign in again"
+      if (err instanceof AuthUnavailableError) {
+        this.logger.error(`Token verification unavailable: ${err.message.slice(0, 300)}`);
+        throw unavailable(); // the app retries; never a bogus "sign in again"
+      }
+      throw err;
     }
     return true;
   }
 }
 
 const invalid = () => Errors.unauthorized('INVALID_TOKEN', 'Sign in again to continue.');
+const unavailable = () => new AppError(HttpStatus.SERVICE_UNAVAILABLE, 'AUTH_UNAVAILABLE', 'Sign-in checks are unavailable right now. Try again shortly.');

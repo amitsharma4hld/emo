@@ -1,6 +1,6 @@
 import type { Auth } from 'firebase-admin/auth';
 import type { Env } from '../config/env';
-import { type FirebaseAdmin, type FirebaseVerifier, InvalidTokenError, type VerifiedIdentity } from './firebase-verifier';
+import { AuthUnavailableError, type FirebaseAdmin, type FirebaseVerifier, InvalidTokenError, type VerifiedIdentity } from './firebase-verifier';
 
 const APP_NAME = 'emo-backend';
 
@@ -19,12 +19,26 @@ async function firebaseAuth(env: Env): Promise<Auth> {
   return getAuth(initializeApp({ projectId: env.FIREBASE_PROJECT_ID, ...credentials }, APP_NAME));
 }
 
-/** auth/* codes that describe the caller's token; the rest (network, internal) are outages. */
-const OUTAGE_CODES = new Set(['auth/internal-error', 'auth/network-error', 'auth/service-unavailable']);
+/**
+ * The only auth/* codes that describe the caller's token or account. Everything else (network, quota,
+ * credential or project misconfiguration, codes added later) is an outage: answering 401 for those would
+ * tell every driver to sign in again.
+ */
+const TOKEN_CODES = new Set([
+  'auth/id-token-expired',
+  'auth/id-token-revoked',
+  'auth/invalid-id-token',
+  'auth/argument-error',
+  'auth/user-disabled',
+  'auth/user-not-found',
+]);
 
-function isTokenProblem(err: unknown): boolean {
+/** Maps an error from verifyIdToken to InvalidTokenError (401) or AuthUnavailableError (503). */
+export function mapFirebaseError(err: unknown): InvalidTokenError | AuthUnavailableError {
   const code = (err as { code?: unknown } | null)?.code;
-  return typeof code === 'string' && code.startsWith('auth/') && !OUTAGE_CODES.has(code);
+  const message = err instanceof Error ? err.message : String(err);
+  if (typeof code === 'string' && TOKEN_CODES.has(code)) return new InvalidTokenError(message);
+  return new AuthUnavailableError(typeof code === 'string' ? `${code}: ${message}` : message);
 }
 
 export class FirebaseAdminVerifier implements FirebaseVerifier {
@@ -35,8 +49,7 @@ export class FirebaseAdminVerifier implements FirebaseVerifier {
       const decoded = await (await firebaseAuth(this.env)).verifyIdToken(idToken, true); // checkRevoked
       return { uid: decoded.uid, email: decoded.email ?? null, name: typeof decoded.name === 'string' ? decoded.name : null };
     } catch (err) {
-      if (isTokenProblem(err)) throw new InvalidTokenError((err as Error).message); // includes auth/id-token-revoked
-      throw err;
+      throw mapFirebaseError(err);
     }
   }
 }
