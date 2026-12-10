@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { generateKeyPair, SignJWT, exportJWK, createLocalJWKSet } = require("jose");
-const { createTokenVerifier, createDenylist } = require("../auth");
+const { generateKeyPair, SignJWT, exportJWK, createLocalJWKSet, errors } = require("jose");
+const { createTokenVerifier, createDenylist, AuthUnavailableError } = require("../auth");
 
 const PROJECT = "emopal-dc39f";
 
@@ -32,6 +32,28 @@ test("wrong audience, wrong issuer, expired, missing sub all throw", async () =>
   await assert.rejects(verifier.verify("garbage"));
 });
 
+test("bad tokens are not reported as an outage", async () => {
+  const { verifier, sign } = await setup();
+  for (const t of [await sign({ aud: "other" }), "garbage"]) {
+    await assert.rejects(verifier.verify(t), (e) => !(e instanceof AuthUnavailableError));
+  }
+});
+
+test("a JWKS fetch failure (timeout, bad response, network) is an outage, not a bad token", async () => {
+  const { sign } = await setup();
+  const token = await sign();
+  const failures = [
+    () => new errors.JWKSTimeout(),
+    () => new errors.JWKSInvalid("bad JWKS"),
+    () => new errors.JOSEError("Expected 200 OK from the JSON Web Key Set HTTP response"),
+    () => Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }),
+  ];
+  for (const make of failures) {
+    const verifier = createTokenVerifier({ projectId: PROJECT, jwks: async () => { throw make(); } });
+    await assert.rejects(verifier.verify(token), AuthUnavailableError);
+  }
+});
+
 const LIMITS = { FREE: { monthlyBudgetInr: 50 }, PLUS: { monthlyBudgetInr: 110 } };
 const okFetch = (body) => async () => ({ ok: true, status: 200, json: async () => body });
 const mk = (fetch, extra = {}) => createDenylist({ url: "http://b/internal/denylist", secret: "s", fetch, now: () => 0, ...extra });
@@ -44,11 +66,12 @@ test("fetch failing from the start allows everyone", async () => {
   assert.equal(d.planOf("a"), "FREE");
 });
 
-test("sends the internal secret header", async () => {
+test("sends the internal secret as a Bearer token (proxies redact Authorization in access logs)", async () => {
   let seen;
   const d = mk(async (url, init) => { seen = { url, init }; return { ok: true, json: async () => ({ banned: [], plans: {}, spendInr: {}, limits: LIMITS }) }; });
   await d.refresh();
-  assert.equal(seen.init.headers["x-internal-secret"], "s");
+  assert.equal(seen.init.headers.authorization, "Bearer s");
+  assert.equal(seen.init.headers["x-internal-secret"], undefined);
   assert.ok(seen.init.signal);
 });
 

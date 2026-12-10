@@ -3,23 +3,43 @@
 //
 // jose 5.x still ships CommonJS, so it is require()d directly (pinned in package.json).
 
-const { createRemoteJWKSet, jwtVerify } = require("jose");
+const { createRemoteJWKSet, jwtVerify, errors } = require("jose");
 
 const JWKS_URL = "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com";
 const SPEND_CEILING_FACTOR = 1.5;
 const FETCH_TIMEOUT_MS = 5000;
 
+// Google's signing keys could not be fetched: nobody's token can be checked right now. Callers
+// answer 503 so the app retries instead of signing the driver out.
+class AuthUnavailableError extends Error {}
+
+// jose codes that mean the key set itself could not be loaded (timeout, malformed or non-200 response).
+const OUTAGE_CODES = new Set(["ERR_JWKS_TIMEOUT", "ERR_JWKS_INVALID", "ERR_JOSE_GENERIC"]);
+
+// A jose error other than the outage codes describes the token; anything else (a network error from
+// the JWKS fetch) is an outage.
+function isTokenProblem(e) {
+  return e instanceof errors.JOSEError && !OUTAGE_CODES.has(e.code);
+}
+
 // `jwks` is a jose key resolver; tests inject createLocalJWKSet(...) so nothing touches the network.
+// Throws AuthUnavailableError for an outage; any other error means the token is not acceptable.
 function createTokenVerifier({ projectId, jwksUrl = JWKS_URL, jwks }) {
   const keys = jwks || createRemoteJWKSet(new URL(jwksUrl));
   return {
     async verify(token) {
-      const { payload } = await jwtVerify(token, keys, {
-        issuer: `https://securetoken.google.com/${projectId}`,
-        audience: projectId,
-        algorithms: ["RS256"],
-      });
-      if (typeof payload.sub !== "string" || !payload.sub) throw new Error("token has no subject");
+      let payload;
+      try {
+        ({ payload } = await jwtVerify(token, keys, {
+          issuer: `https://securetoken.google.com/${projectId}`,
+          audience: projectId,
+          algorithms: ["RS256"],
+        }));
+      } catch (e) {
+        if (isTokenProblem(e)) throw e;
+        throw new AuthUnavailableError(`signing keys unavailable: ${e && e.message}`);
+      }
+      if (typeof payload.sub !== "string" || !payload.sub) throw new errors.JWTInvalid("token has no subject");
       return { uid: payload.sub };
     },
   };
@@ -34,7 +54,8 @@ function createDenylist({ url, secret, fetch, now = Date.now, refreshMs = 60000,
   async function refresh() {
     try {
       const res = await fetch(url, {
-        headers: { "x-internal-secret": secret },
+        // Authorization, unlike a custom header, is redacted from Caddy's access log by default.
+        headers: { authorization: `Bearer ${secret}` },
         signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -84,4 +105,4 @@ function createDenylist({ url, secret, fetch, now = Date.now, refreshMs = 60000,
   };
 }
 
-module.exports = { createTokenVerifier, createDenylist };
+module.exports = { createTokenVerifier, createDenylist, AuthUnavailableError };

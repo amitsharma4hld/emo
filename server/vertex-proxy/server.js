@@ -18,7 +18,7 @@
 const http = require("node:http");
 const crypto = require("node:crypto");
 const { WebSocketServer, WebSocket } = require("ws");
-const { createTokenVerifier, createDenylist } = require("./auth");
+const { createTokenVerifier, createDenylist, AuthUnavailableError } = require("./auth");
 
 const PORT = Number(process.env.PORT || 8080);
 const PROJECT = process.env.GOOGLE_CLOUD_PROJECT;
@@ -178,11 +178,10 @@ function planLimits(denylist) {
 
 const unauthenticated = (message) => ({ error: { code: 401, status: "UNAUTHENTICATED", message } });
 
+// Header only: a token in the query string would be kept in Cloud Run's request logs.
 function bearerToken(req) {
   const m = /^Bearer\s+(.+)$/i.exec(String(req.headers.authorization || ""));
-  if (m) return m[1].trim();
-  const q = new URL(req.url || "/", "http://x").searchParams.get("access_token");
-  return q || "";
+  return m ? m[1].trim() : "";
 }
 
 // Checks app key, ID token, ban and (for model routes) the spend ceiling. Returns
@@ -192,7 +191,11 @@ async function gate({ verifier, denylist }, req, { model }) {
   let uid;
   try {
     uid = (await verifier.verify(bearerToken(req))).uid;
-  } catch {
+  } catch (e) {
+    if (e instanceof AuthUnavailableError) {
+      console.error(`token check unavailable: ${e.message}`);
+      return { status: 503, body: { error: "AUTH_UNAVAILABLE" } };
+    }
     return { status: 401, body: unauthenticated("Sign in required") };
   }
   const d = denylist.decide(uid);
@@ -226,7 +229,7 @@ function createServer({ verifier, denylist }) {
   // ── 2. Live relay ─────────────────────────────────────────────────────────────────────────
 
   const liveServer = new WebSocketServer({ noServer: true, maxPayload: MAX_LIVE_FRAME_BYTES });
-  const REASONS = { 401: "Unauthorized", 403: "Forbidden", 404: "Not Found", 429: "Too Many Requests" };
+  const REASONS = { 401: "Unauthorized", 403: "Forbidden", 404: "Not Found", 429: "Too Many Requests", 503: "Service Unavailable" };
   const refuse = (socket, status) => {
     socket.write(`HTTP/1.1 ${status} ${REASONS[status] || "Error"}\r\nConnection: close\r\n\r\n`);
     socket.destroy();

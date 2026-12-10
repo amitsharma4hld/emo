@@ -6,6 +6,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { WebSocket } = require("ws");
 const { createServer } = require("../server");
+const { AuthUnavailableError } = require("../auth");
 
 const KEY = "k".repeat(32);
 const LIMITS = { FREE: { dailyTurns: 10, monthlyBudgetInr: 50 } };
@@ -13,6 +14,7 @@ const LIMITS = { FREE: { dailyTurns: 10, monthlyBudgetInr: 50 } };
 const verifier = {
   async verify(token) {
     if (token.startsWith("good-")) return { uid: token.slice(5) };
+    if (token === "outage") throw new AuthUnavailableError("JWKS unreachable");
     throw new Error("bad token");
   },
 };
@@ -95,14 +97,27 @@ function upgradeStatus(query, headers) {
   });
 }
 
-test("live upgrade: key, token (header or access_token), ban and spend", async () => {
+test("live upgrade: key, header token, ban, spend and auth outage", async () => {
   assert.equal(await upgradeStatus("", { "x-emo-key": KEY }), 401);
   assert.equal(await upgradeStatus("", { "x-emo-key": KEY, authorization: "Bearer nope" }), 401);
   assert.equal(await upgradeStatus("", { authorization: "Bearer good-u1" }), 401);
   assert.equal(await upgradeStatus("", { "x-emo-key": KEY, authorization: "Bearer good-banned" }), 403);
-  assert.equal(await upgradeStatus("?access_token=good-broke", { "x-emo-key": KEY }), 429);
+  assert.equal(await upgradeStatus("", { "x-emo-key": KEY, authorization: "Bearer good-broke" }), 429);
+  assert.equal(await upgradeStatus("", { "x-emo-key": KEY, authorization: "Bearer outage" }), 503);
   assert.equal(await upgradeStatus("", { "x-emo-key": KEY, authorization: "Bearer good-u1" }), 101);
-  assert.equal(await upgradeStatus("?access_token=good-u1", { "x-emo-key": KEY }), 101);
+});
+
+test("access_token in the query string is never accepted (URLs end up in request logs)", async () => {
+  assert.equal(await upgradeStatus("?access_token=good-u1", { "x-emo-key": KEY }), 401);
+  assert.equal(await upgradeStatus("?access_token=good-u1", { "x-emo-key": KEY, authorization: "Bearer nope" }), 401);
+});
+
+test("an auth outage (JWKS unreachable) answers 503 AUTH_UNAVAILABLE, not 401", async () => {
+  for (const path of [MODEL, "/v1/telemetry"]) {
+    const res = await call(path, { token: "outage" });
+    assert.equal(res.status, 503);
+    assert.deepEqual(await res.json(), { error: "AUTH_UNAVAILABLE" });
+  }
 });
 
 test("telemetry user_id comes from the token, not the body", async () => {
