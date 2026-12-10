@@ -11,7 +11,7 @@ import kotlinx.coroutines.withContext
  *
  * Clears: the whole Room database (every table, sync_state included), the prefs in [WIPED_PREFS],
  * the face files ([faceDirs]: member thumbnails, embedder crops, enrollment temp shots), then runs
- * [resets] so in-memory mirrors (persona, debug plan) drop the old values.
+ * [resets] so in-memory mirrors (persona, debug plan, face-recognition toggle) drop the old values.
  * Keeps (ruling R3): `turn_ledger` (per-device usage counters) and `plan_limits` (not personal).
  * Prefs are cleared through the same SharedPreferences instances the app holds, so live readers see it at once.
  */
@@ -19,7 +19,7 @@ class LocalDataWiper(
     private val clearDatabase: suspend () -> Unit,
     private val prefs: (String) -> SharedPreferences,
     private val faceDirs: List<File>,
-    private val resets: List<() -> Unit>,
+    private val resets: List<suspend () -> Unit>,
 ) : LocalWipe {
 
     override suspend fun wipeAll(keepAccount: Boolean) = withContext(Dispatchers.IO) {

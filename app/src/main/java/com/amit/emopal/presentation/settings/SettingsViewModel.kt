@@ -4,6 +4,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.amit.emopal.data.account.AccountRepository
 import com.amit.emopal.data.billing.DebugPlanOverride
+import com.amit.emopal.data.sync.SignOutResult
+import com.amit.emopal.data.sync.SyncRepository
+import com.amit.emopal.domain.account.AccountState
 import com.amit.emopal.domain.billing.Plan
 import com.amit.emopal.domain.model.ConversationLanguage
 import com.amit.emopal.domain.model.DrivePersona
@@ -12,7 +15,10 @@ import com.amit.emopal.domain.ports.ProactiveStateStore
 import com.amit.emopal.domain.service.PersonaController
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -31,6 +37,7 @@ class SettingsViewModel @Inject constructor(
     private val cabinMembers: CabinMemberRepository,
     private val debugPlanOverride: DebugPlanOverride,
     private val accountRepository: AccountRepository,
+    private val sync: SyncRepository,
 ) : ViewModel() {
 
     fun autoLaunchEnabled(): Boolean = proactiveState.autoLaunchEnabled()
@@ -66,6 +73,51 @@ class SettingsViewModel @Inject constructor(
 
     fun setRecognitionEnabled(enabled: Boolean) = viewModelScope.launch {
         cabinMembers.setRecognitionEnabled(enabled)
+    }
+
+    /** The signed-in email for the Account section ("" if the account has none); null when not signed in (DebugBypass). */
+    val accountEmail: StateFlow<String?> = accountRepository.state
+        .map(::emailOf)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emailOf(accountRepository.state.value))
+
+    private fun emailOf(state: AccountState): String? = (state as? AccountState.Active)?.let { it.me.user.email.orEmpty() }
+
+    private val _accountBusy = MutableStateFlow(false)
+    /** A final sync or the delete call is running. */
+    val accountBusy: StateFlow<Boolean> = _accountBusy.asStateFlow()
+
+    private val _signOutNeedsConfirmation = MutableStateFlow(false)
+    val signOutNeedsConfirmation: StateFlow<Boolean> = _signOutNeedsConfirmation.asStateFlow()
+
+    private val _accountError = MutableStateFlow<String?>(null)
+    val accountError: StateFlow<String?> = _accountError.asStateFlow()
+
+    /** Final sync, then sign out and wipe; if the sync fails the driver is asked first. Also "Connect and try again". */
+    fun signOut() = runAccountAction {
+        _signOutNeedsConfirmation.value = false
+        if (sync.signOut() == SignOutResult.NeedsConfirmation) _signOutNeedsConfirmation.value = true
+    }
+
+    fun signOutAnyway() = runAccountAction {
+        _signOutNeedsConfirmation.value = false
+        sync.signOutAnyway()
+    }
+
+    fun dismissSignOut() { _signOutNeedsConfirmation.value = false }
+
+    fun deleteAccount() = runAccountAction {
+        if (!sync.deleteAccount()) _accountError.value = "Couldn't delete your account. Check your connection and try again."
+    }
+
+    fun dismissAccountError() { _accountError.value = null }
+
+    private fun runAccountAction(block: suspend () -> Unit) {
+        if (_accountBusy.value) return
+        _accountBusy.value = true
+        _accountError.value = null
+        viewModelScope.launch(Dispatchers.IO) { // sync diffs every row: off the main thread
+            try { block() } finally { _accountBusy.value = false }
+        }
     }
 
     /** Debug builds only: forces a plan regardless of Play. `null` = no override. */

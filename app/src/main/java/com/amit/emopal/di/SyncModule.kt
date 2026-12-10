@@ -28,6 +28,7 @@ import com.amit.emopal.data.sync.SyncRepository
 import com.amit.emopal.data.sync.SyncTrigger
 import com.amit.emopal.domain.event.DrivingEventBus
 import com.amit.emopal.domain.ports.AuthSession
+import com.amit.emopal.domain.ports.CabinMemberRepository
 import com.amit.emopal.domain.ports.ProactiveStateStore
 import com.amit.emopal.domain.service.PersonaController
 import dagger.Module
@@ -55,6 +56,7 @@ object SyncModule {
         persona: PersonaController,
         proactiveState: ProactiveStateStore,
         debugPlan: DebugPlanOverride,
+        cabinMembers: CabinMemberRepository,
     ): LocalDataWiper = LocalDataWiper(
         clearDatabase = { db.clearAllTables() },
         prefs = { name -> context.getSharedPreferences(name, Context.MODE_PRIVATE) },
@@ -66,6 +68,7 @@ object SyncModule {
         resets = listOf(
             { persona.set(proactiveState.persona()) }, // prefs cleared: back to the default persona
             { debugPlan.set(null) },
+            { cabinMembers.setRecognitionEnabled(false) }, // its default
         ),
     )
 

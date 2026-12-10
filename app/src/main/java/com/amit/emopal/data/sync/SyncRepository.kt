@@ -189,7 +189,9 @@ class SyncRepository(
         if (first.records.none { !it.deleted }) return null
         val replaceLocal = if (sources.any { it.hasUserData() }) {
             if (!allowPrompt) return SyncResult.NeedsRestoreDecision
-            when (ask()) {
+            val choice = ask()
+            if (auth.uid.value != uid) return SyncResult.Aborted
+            when (choice) {
                 RestoreChoice.Restore -> true
                 RestoreChoice.KeepLocal -> return null
                 RestoreChoice.Abort -> return SyncResult.Aborted

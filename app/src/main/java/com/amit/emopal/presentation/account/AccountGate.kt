@@ -20,7 +20,12 @@ fun AccountGate(content: @Composable () -> Unit) {
         is AccountState.Active, AccountState.DebugBypass -> {
             content()
             val needsLanguage by vm.needsLanguageChoice.collectAsState()
-            if (needsLanguage) LanguagePickerDialog(onChoose = vm::chooseLanguage)
+            val restorePrompt by vm.restorePrompt.collectAsState()
+            if (restorePrompt) {
+                RestoreDialog(onRestore = { vm.answerRestore(true) }, onKeepLocal = { vm.answerRestore(false) })
+            } else if (needsLanguage) {
+                LanguagePickerDialog(onChoose = vm::chooseLanguage)
+            }
         }
         AccountState.Checking -> CheckingScreen()
         AccountState.Suspended -> SuspendedScreen(onSignOut = vm::signOut)

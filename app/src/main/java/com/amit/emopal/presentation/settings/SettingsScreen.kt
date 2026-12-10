@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -33,6 +34,8 @@ import com.amit.emopal.BuildConfig
 import com.amit.emopal.domain.billing.Plan
 import com.amit.emopal.domain.model.ConversationLanguage
 import com.amit.emopal.domain.model.DrivePersona
+import com.amit.emopal.presentation.account.DeleteAccountDialog
+import com.amit.emopal.presentation.account.SignOutDialog
 
 /** Route = stateful shell owning the ViewModel, same split as [com.amit.emopal.presentation.home.HomeRoute]. */
 @Composable
@@ -52,6 +55,32 @@ fun SettingsRoute(
     val recognitionEnabled by viewModel.recognitionEnabled.collectAsStateWithLifecycle()
     val memberCount by viewModel.memberCount.collectAsStateWithLifecycle()
     val planOverride by viewModel.planOverride.collectAsStateWithLifecycle()
+    val accountEmail by viewModel.accountEmail.collectAsStateWithLifecycle()
+    val accountBusy by viewModel.accountBusy.collectAsStateWithLifecycle()
+    val signOutNeedsConfirmation by viewModel.signOutNeedsConfirmation.collectAsStateWithLifecycle()
+    val accountError by viewModel.accountError.collectAsStateWithLifecycle()
+    var confirmDelete by remember { mutableStateOf(false) }
+
+    if (signOutNeedsConfirmation) {
+        SignOutDialog(
+            onRetry = viewModel::signOut,
+            onSignOutAnyway = viewModel::signOutAnyway,
+            onDismiss = viewModel::dismissSignOut,
+        )
+    }
+    if (confirmDelete) {
+        DeleteAccountDialog(
+            onDelete = { confirmDelete = false; viewModel.deleteAccount() },
+            onCancel = { confirmDelete = false },
+        )
+    }
+    accountError?.let { message ->
+        AlertDialog(
+            onDismissRequest = viewModel::dismissAccountError,
+            text = { Text(message) },
+            confirmButton = { TextButton(onClick = viewModel::dismissAccountError) { Text("OK") } },
+        )
+    }
 
     SettingsScreen(
         autoLaunchEnabled = enabled,
@@ -85,7 +114,11 @@ fun SettingsRoute(
         onOpenCabinMembers = onOpenCabinMembers,
         onOpenUsage = onOpenUsage,
         onOpenPlans = onOpenPlans,
-        onBack = onBack
+        onBack = onBack,
+        accountEmail = accountEmail,
+        accountBusy = accountBusy,
+        onSignOut = viewModel::signOut,
+        onDeleteAccount = { confirmDelete = true }
     )
 }
 
@@ -111,7 +144,11 @@ fun SettingsScreen(
     onOpenPlans: () -> Unit,
     onBack: () -> Unit,
     planOverride: Plan? = null,
-    onPlanOverrideChange: (Plan?) -> Unit = {}
+    onPlanOverrideChange: (Plan?) -> Unit = {},
+    accountEmail: String? = null,
+    accountBusy: Boolean = false,
+    onSignOut: () -> Unit = {},
+    onDeleteAccount: () -> Unit = {}
 ) {
     Scaffold(
         topBar = {
@@ -296,6 +333,24 @@ fun SettingsScreen(
                     )
                 }
                 TextButton(onClick = onOpenUsage) { Text("Open") }
+            }
+
+            if (accountEmail != null) {
+                Spacer(Modifier.height(28.dp))
+                Text("Account", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    if (accountEmail.isBlank()) "Signed in" else "Signed in as $accountEmail",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = onSignOut, enabled = !accountBusy) {
+                        Text(if (accountBusy) "Please wait…" else "Sign out")
+                    }
+                    TextButton(onClick = onDeleteAccount, enabled = !accountBusy) {
+                        Text("Delete my account", color = MaterialTheme.colorScheme.error)
+                    }
+                }
             }
 
             if (BuildConfig.DEBUG) {

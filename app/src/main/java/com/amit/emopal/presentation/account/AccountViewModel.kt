@@ -5,11 +5,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.amit.emopal.BuildConfig
 import com.amit.emopal.data.account.AccountRepository
+import com.amit.emopal.data.sync.SyncRepository
 import com.amit.emopal.domain.account.AccountState
 import com.amit.emopal.domain.account.LanguageChoice
 import com.amit.emopal.domain.ports.SignInResult
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,6 +20,7 @@ import kotlinx.coroutines.launch
 @HiltViewModel
 class AccountViewModel @Inject constructor(
     private val repository: AccountRepository,
+    private val sync: SyncRepository,
 ) : ViewModel() {
     val state: StateFlow<AccountState> = repository.state
 
@@ -32,6 +35,10 @@ class AccountViewModel @Inject constructor(
     fun chooseLanguage(choice: LanguageChoice) {
         viewModelScope.launch { repository.setLanguage(choice) }
     }
+
+    /** "Restore your EMO from your account?" is waiting for an answer. */
+    val restorePrompt: StateFlow<Boolean> = sync.restorePrompt
+    fun answerRestore(restore: Boolean) = sync.answerRestore(restore)
 
     val debugBypassAvailable: Boolean = BuildConfig.DEBUG
 
@@ -49,8 +56,9 @@ class AccountViewModel @Inject constructor(
         }
     }
 
+    /** From the suspended screen: nothing can sync, so sign out and wipe this phone's copy. */
     fun signOut() {
-        viewModelScope.launch { repository.signOut() }
+        viewModelScope.launch(Dispatchers.IO) { sync.signOutAnyway() }
     }
 
     fun continueWithoutAccount() = repository.continueWithoutAccount()
