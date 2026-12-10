@@ -1,0 +1,31 @@
+package com.amit.emopal.presentation.account
+
+import android.app.Activity
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.hilt.navigation.compose.hiltViewModel
+import com.amit.emopal.domain.account.AccountState
+
+/** Shows [content] only for an allowed account; otherwise the sign-in / checking / suspended screen. */
+@Composable
+fun AccountGate(content: @Composable () -> Unit) {
+    val vm: AccountViewModel = hiltViewModel()
+    val state by vm.state.collectAsState()
+    val busy by vm.busy.collectAsState()
+    val error by vm.error.collectAsState()
+    val activity = LocalContext.current as Activity
+    when (state) {
+        is AccountState.Active, AccountState.DebugBypass -> content()
+        AccountState.Checking -> CheckingScreen()
+        AccountState.Suspended -> SuspendedScreen(onSignOut = vm::signOut)
+        AccountState.SignedOut, AccountState.NotConfigured -> SignInScreen(
+            configured = state != AccountState.NotConfigured,
+            busy = busy,
+            error = error,
+            onSignIn = { vm.signIn(activity) },
+            debugBypass = if (vm.debugBypassAvailable && state == AccountState.NotConfigured) vm::continueWithoutAccount else null,
+        )
+    }
+}

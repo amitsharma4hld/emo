@@ -1,0 +1,50 @@
+package com.amit.emopal.presentation.account
+
+import android.app.Activity
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.amit.emopal.BuildConfig
+import com.amit.emopal.data.account.AccountRepository
+import com.amit.emopal.domain.account.AccountState
+import com.amit.emopal.domain.ports.SignInResult
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+@HiltViewModel
+class AccountViewModel @Inject constructor(
+    private val repository: AccountRepository,
+) : ViewModel() {
+    val state: StateFlow<AccountState> = repository.state
+
+    private val _busy = MutableStateFlow(false)
+    val busy: StateFlow<Boolean> = _busy.asStateFlow()
+
+    private val _error = MutableStateFlow<String?>(null)
+    val error: StateFlow<String?> = _error.asStateFlow()
+
+    val debugBypassAvailable: Boolean = BuildConfig.DEBUG
+
+    fun signIn(activity: Activity) {
+        if (_busy.value) return
+        _busy.value = true
+        _error.value = null
+        viewModelScope.launch {
+            val result = repository.signIn(activity)
+            _busy.value = false
+            _error.value = when (result) {
+                is SignInResult.Failed -> "Couldn't sign in. Check your connection and try again."
+                else -> null // Success moves the state on its own; Cancelled is silent
+            }
+        }
+    }
+
+    fun signOut() {
+        viewModelScope.launch { repository.signOut() }
+    }
+
+    fun continueWithoutAccount() = repository.continueWithoutAccount()
+}

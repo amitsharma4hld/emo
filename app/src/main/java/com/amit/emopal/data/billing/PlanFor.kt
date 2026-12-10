@@ -1,14 +1,12 @@
 package com.amit.emopal.data.billing
 
+import com.amit.emopal.domain.account.OFFLINE_GRACE_MS
 import com.amit.emopal.domain.billing.Plan
 import com.android.billingclient.api.BillingFlowParams.SubscriptionUpdateParams.ReplacementMode
 import com.android.billingclient.api.Purchase
 
 /** One subscription product the Play account owns. [state] is a [Purchase.PurchaseState]. */
 data class OwnedSub(val productId: String, val state: Int, val acknowledged: Boolean, val token: String = "")
-
-/** How long a cached plan keeps holding when Play can't be reached. */
-const val OFFLINE_GRACE_MS = 72L * 60 * 60 * 1000
 
 /** Play subscription product id for each paid plan. */
 val PRODUCT_PLAN: Map<String, Plan> = mapOf(

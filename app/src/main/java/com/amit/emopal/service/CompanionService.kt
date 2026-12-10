@@ -1,5 +1,6 @@
 package com.amit.emopal.service
 
+import com.amit.emopal.domain.account.allowsCompanion
 import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
@@ -52,9 +53,11 @@ class CompanionService : Service() {
     @Inject lateinit var cabin: CabinPerception
     @Inject lateinit var carConnectionState: CarConnectionState
     @Inject lateinit var proactiveState: ProactiveStateStore
+    @Inject lateinit var account: com.amit.emopal.data.account.AccountRepository
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var carConnectionWatchStarted = false
+    private var accountWatchStarted = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -67,6 +70,13 @@ class CompanionService : Service() {
         // this can start before the user has answered the permission prompt, so only ask for the
         // types we can actually back right now.
         ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(), foregroundTypes())
+        // A stale start (sticky restart, old pending intent) must not listen for an account that
+        // isn't allowed. startForeground ran first because skipping it after startForegroundService crashes.
+        if (!account.state.value.allowsCompanion) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        watchAccount()
         watchCarConnection()
         return START_STICKY
     }
@@ -77,6 +87,20 @@ class CompanionService : Service() {
      * only ever be subscribed once — guarded the same way [wakeWord]/[cabin] avoid double-starting
      * elsewhere in this app.
      */
+    private fun watchAccount() {
+        if (accountWatchStarted) return
+        accountWatchStarted = true
+        scope.launch {
+            account.state.collect { state ->
+                if (!state.allowsCompanion) {
+                    wakeWord.stop()
+                    cabin.stop()
+                    stopSelf()
+                }
+            }
+        }
+    }
+
     private fun watchCarConnection() {
         if (carConnectionWatchStarted) return
         carConnectionWatchStarted = true

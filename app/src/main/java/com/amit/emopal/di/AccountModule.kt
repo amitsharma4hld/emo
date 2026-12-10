@@ -3,7 +3,14 @@ package com.amit.emopal.di
 import com.amit.emopal.data.account.FirebaseAuthSession
 import com.amit.emopal.domain.ports.AuthSession
 import com.amit.emopal.BuildConfig
+import android.content.Context
+import com.amit.emopal.data.account.AccountRepository
+import com.amit.emopal.data.account.PrefsAccountStore
 import com.amit.emopal.data.account.EmoApi
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
@@ -25,5 +32,20 @@ abstract class AccountModule {
         @Singleton
         fun provideEmoApi(auth: AuthSession): EmoApi =
             EmoApi(BuildConfig.EMO_API_URL.trim().trimEnd('/'), OkHttpClient(), auth)
+
+        @Provides
+        @Singleton
+        fun provideAccountRepository(
+            @ApplicationContext context: Context,
+            auth: AuthSession,
+            api: EmoApi,
+        ): AccountRepository = AccountRepository(
+            auth = auth,
+            backend = api,
+            store = PrefsAccountStore(context),
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+            clock = System::currentTimeMillis,
+            debugBuild = BuildConfig.DEBUG,
+        )
     }
 }

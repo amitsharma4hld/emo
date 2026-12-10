@@ -35,6 +35,8 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
 
     @Inject lateinit var entitlements: Entitlements
+    @Inject lateinit var accountRepository: com.amit.emopal.data.account.AccountRepository
+    private var unregisterNetwork: (() -> Unit)? = null
 
     /** Set from [onNewIntent] too, so a notification tap reaches a still-alive instance the same
      *  way a cold start does — see [com.amit.emopal.service.ProactiveNudgeWorker]. */
@@ -48,6 +50,7 @@ class MainActivity : ComponentActivity() {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 while (true) {
                     entitlements.refresh()
+                    accountRepository.refresh()
                     delay(ENTITLEMENT_REFRESH_INTERVAL_MS)
                 }
             }
@@ -56,64 +59,79 @@ class MainActivity : ComponentActivity() {
         com.amit.emopal.data.vehicle.DebugDriveOverride.set(intent.getStringExtra(EXTRA_DRIVE))
         setContent {
             EmoPalTheme {
-                // There's no more "tap to enter Drive Mode" gate to hang a permission request off
-                // of — the wake word, the cabin camera, and driving-aware behaviour are all live
-                // the moment this screen opens, so all four get asked for here, once, up front.
-                val permissions = buildList {
-                    add(Manifest.permission.RECORD_AUDIO)
-                    add(Manifest.permission.CAMERA)
-                    add(Manifest.permission.ACCESS_FINE_LOCATION)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        add(Manifest.permission.POST_NOTIFICATIONS)
+                com.amit.emopal.presentation.account.AccountGate {
+                    // There's no more "tap to enter Drive Mode" gate to hang a permission request off
+                    // of — the wake word, the cabin camera, and driving-aware behaviour are all live
+                    // the moment this screen opens, so all four get asked for here, once, up front.
+                    val permissions = buildList {
+                        add(Manifest.permission.RECORD_AUDIO)
+                        add(Manifest.permission.CAMERA)
+                        add(Manifest.permission.ACCESS_FINE_LOCATION)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            add(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            add(Manifest.permission.BLUETOOTH_CONNECT)
+                        }
                     }
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        add(Manifest.permission.BLUETOOTH_CONNECT)
+                    val launcher = rememberLauncherForActivityResult(
+                        ActivityResultContracts.RequestMultiplePermissions()
+                    ) { /* No follow-up: each port degrades on its own if its permission is missing. */ }
+                    LaunchedEffect(Unit) { launcher.launch(permissions.toTypedArray()) }
+
+                    // A folded Flip's cover screen is ~2.6cm square — no room for the full layout, so
+                    // it gets its own minimal screen. Recomposes automatically on fold/unfold since
+                    // "screenSize" is a handled config change (see the manifest).
+                    val configuration = LocalConfiguration.current
+                    val isCoverScreen = configuration.isCoverScreen()
+
+                    val opener by pendingOpener
+                    // The Z Flip's cover screen has no room for a second screen either, so settings
+                    // is only ever reachable from the full layout.
+                    var showSettings by remember { mutableStateOf(false) }
+                    var showMemory by remember { mutableStateOf(false) }
+                    var showCabinMembers by remember { mutableStateOf(false) }
+                    var showUsage by remember { mutableStateOf(false) }
+                    var showPlans by remember { mutableStateOf(false) }
+                    when {
+                        isCoverScreen -> CoverHomeRoute()
+                        showPlans -> com.amit.emopal.presentation.plans.PlansRoute(onBack = { showPlans = false })
+                        showMemory -> MemoryRoute(onBack = { showMemory = false })
+                        showCabinMembers -> CabinMembersRoute(
+                            onOpenPlans = { showPlans = true },
+                            onBack = { showCabinMembers = false }
+                        )
+                        showUsage -> com.amit.emopal.presentation.usage.UsageRoute(onBack = { showUsage = false })
+                        showSettings -> SettingsRoute(
+                            onBack = { showSettings = false },
+                            onOpenMemory = { showMemory = true },
+                            onOpenCabinMembers = { showCabinMembers = true },
+                            onOpenUsage = { showUsage = true },
+                            onOpenPlans = { showPlans = true }
+                        )
+                        else -> HomeRoute(
+                            externalOpener = opener,
+                            onExternalOpenerConsumed = { pendingOpener.value = null },
+                            onOpenSettings = { showSettings = true },
+                            onOpenPlans = { showPlans = true }
+                        )
                     }
                 }
-                val launcher = rememberLauncherForActivityResult(
-                    ActivityResultContracts.RequestMultiplePermissions()
-                ) { /* No follow-up: each port degrades on its own if its permission is missing. */ }
-                LaunchedEffect(Unit) { launcher.launch(permissions.toTypedArray()) }
-
-                // A folded Flip's cover screen is ~2.6cm square — no room for the full layout, so
-                // it gets its own minimal screen. Recomposes automatically on fold/unfold since
-                // "screenSize" is a handled config change (see the manifest).
-                val configuration = LocalConfiguration.current
-                val isCoverScreen = configuration.isCoverScreen()
-
-                val opener by pendingOpener
-                // The Z Flip's cover screen has no room for a second screen either, so settings
-                // is only ever reachable from the full layout.
-                var showSettings by remember { mutableStateOf(false) }
-                var showMemory by remember { mutableStateOf(false) }
-                var showCabinMembers by remember { mutableStateOf(false) }
-                var showUsage by remember { mutableStateOf(false) }
-                var showPlans by remember { mutableStateOf(false) }
-                when {
-                    isCoverScreen -> CoverHomeRoute()
-                    showPlans -> com.amit.emopal.presentation.plans.PlansRoute(onBack = { showPlans = false })
-                    showMemory -> MemoryRoute(onBack = { showMemory = false })
-                    showCabinMembers -> CabinMembersRoute(
-                        onOpenPlans = { showPlans = true },
-                        onBack = { showCabinMembers = false }
-                    )
-                    showUsage -> com.amit.emopal.presentation.usage.UsageRoute(onBack = { showUsage = false })
-                    showSettings -> SettingsRoute(
-                        onBack = { showSettings = false },
-                        onOpenMemory = { showMemory = true },
-                        onOpenCabinMembers = { showCabinMembers = true },
-                        onOpenUsage = { showUsage = true },
-                        onOpenPlans = { showPlans = true }
-                    )
-                    else -> HomeRoute(
-                        externalOpener = opener,
-                        onExternalOpenerConsumed = { pendingOpener.value = null },
-                        onOpenSettings = { showSettings = true },
-                        onOpenPlans = { showPlans = true }
-                    )
                 }
-            }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        unregisterNetwork = com.amit.emopal.data.account.registerNetworkRegain(this) {
+            lifecycleScope.launch { accountRepository.refresh() }
+        }
+    }
+
+    override fun onStop() {
+        unregisterNetwork?.invoke()
+        unregisterNetwork = null
+        super.onStop()
     }
 
     override fun onNewIntent(intent: Intent) {

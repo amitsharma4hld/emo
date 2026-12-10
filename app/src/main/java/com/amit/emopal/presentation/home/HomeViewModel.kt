@@ -1,5 +1,6 @@
 package com.amit.emopal.presentation.home
 
+import com.amit.emopal.domain.account.allowsCompanion
 import android.Manifest
 import android.app.ActivityManager
 import com.amit.emopal.BuildConfig
@@ -130,6 +131,7 @@ class HomeViewModel @Inject constructor(
     private val navigation: com.amit.emopal.domain.ports.NavigationLauncher,
     private val driverLanguage: com.amit.emopal.domain.service.DriverLanguageTracker,
     @ApplicationContext private val context: Context,
+    private val account: com.amit.emopal.data.account.AccountRepository,
     liveMetrics: com.amit.emopal.data.ai.LiveMetricsRecorder,
     entitlements: com.amit.emopal.domain.ports.Entitlements,
     private val planLimits: com.amit.emopal.domain.billing.PlanLimitsSource,
@@ -255,6 +257,8 @@ class HomeViewModel @Inject constructor(
      * which is when a just-granted permission actually takes effect.
      */
     fun ensureListening() {
+        // Signed-out / suspended / still-checking accounts get no companion service, mic or camera.
+        if (!account.state.value.allowsCompanion) return
         // Foreground with camera+microphone types, so both keep working past the Activity's own
         // lifecycle (screen off, another app briefly on top) without Android reclaiming the mic.
         CompanionService.start(context)

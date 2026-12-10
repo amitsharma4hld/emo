@@ -1,5 +1,7 @@
 package com.amit.emopal.data.account
 
+import com.amit.emopal.domain.account.ApiResult
+import com.amit.emopal.domain.account.Me
 import com.amit.emopal.domain.ports.AuthSession
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -15,14 +17,14 @@ import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 
 /** The EMO backend client. Tokens go only in the Authorization header and are never logged. */
-class EmoApi(baseUrl: String, http: OkHttpClient, private val auth: AuthSession) {
+class EmoApi(baseUrl: String, http: OkHttpClient, private val auth: AuthSession) : AccountBackend {
     private val base = baseUrl.trim().trimEnd('/')
     private val http = http.newBuilder()
         .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .build()
 
-    suspend fun signIn(): ApiResult<Me> = call("POST", "/v1/me", null, Me.serializer())
+    override suspend fun signIn(): ApiResult<Me> = call("POST", "/v1/me", null, Me.serializer())
 
     suspend fun updateProfile(patch: ProfilePatch): ApiResult<Me> =
         call("PATCH", "/v1/me", json.encodeToString(ProfilePatch.serializer(), patch), Me.serializer())
