@@ -1,0 +1,12 @@
+# Throwaway Postgres for the test suite. Host port 5434 (Purely's dev DB uses 5432/5433).
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: emo
+      POSTGRES_PASSWORD: emo_test
+      POSTGRES_DB: emo_test
+    ports:
+      - "5434:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
