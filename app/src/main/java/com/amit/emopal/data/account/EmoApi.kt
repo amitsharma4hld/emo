@@ -1,0 +1,115 @@
+package com.amit.emopal.data.account
+
+import com.amit.emopal.domain.ports.AuthSession
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.json.Json
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+
+/** The EMO backend client. Tokens go only in the Authorization header and are never logged. */
+class EmoApi(baseUrl: String, http: OkHttpClient, private val auth: AuthSession) {
+    private val base = baseUrl.trim().trimEnd('/')
+    private val http = http.newBuilder()
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .build()
+
+    suspend fun signIn(): ApiResult<Me> = call("POST", "/v1/me", null, Me.serializer())
+
+    suspend fun updateProfile(patch: ProfilePatch): ApiResult<Me> =
+        call("PATCH", "/v1/me", json.encodeToString(ProfilePatch.serializer(), patch), Me.serializer())
+
+    suspend fun putRegion(state: String, city: String): ApiResult<Unit> =
+        call("PUT", "/v1/me/region", json.encodeToString(RegionBody.serializer(), RegionBody(state, city)), null)
+
+    suspend fun putDevice(fcmToken: String, appVersion: String): ApiResult<Unit> =
+        call("PUT", "/v1/me/device", json.encodeToString(DeviceBody.serializer(), DeviceBody(fcmToken, appVersion)), null)
+
+    suspend fun deleteAccount(): ApiResult<Unit> = call("DELETE", "/v1/me", null, null)
+
+    suspend fun verifyPurchase(token: String): ApiResult<Me> =
+        call("POST", "/v1/subscriptions/verify", json.encodeToString(VerifyBody.serializer(), VerifyBody(token)), Me.serializer())
+
+    suspend fun syncPush(records: List<SyncRecord>): ApiResult<PushResult> =
+        call("POST", "/v1/sync/push", json.encodeToString(PushBody.serializer(), PushBody(records)), PushResult.serializer())
+
+    suspend fun syncPull(since: String?): ApiResult<PullResult> =
+        call("GET", "/v1/sync/pull", null, PullResult.serializer(), query = since?.let { "since" to it })
+
+    /** [ok] null means the success response has no body (204) and the result is Unit. */
+    @Suppress("UNCHECKED_CAST")
+    private suspend fun <T> call(
+        method: String,
+        path: String,
+        body: String?,
+        ok: KSerializer<T>?,
+        query: Pair<String, String>? = null,
+    ): ApiResult<T> {
+        if (base.isEmpty()) return ApiResult.Unavailable("not configured")
+        val url = (base + path).toHttpUrlOrNull()?.newBuilder()
+            ?.apply { query?.let { addQueryParameter(it.first, it.second) } }
+            ?.build() ?: return ApiResult.Unavailable("not configured")
+        var token = auth.idToken() ?: return ApiResult.Unauthorized
+        var refreshed = false
+        while (true) {
+            val outcome = try {
+                withContext(Dispatchers.IO) { execute(method, url, body, token) }
+            } catch (e: IOException) {
+                return ApiResult.Unavailable(e.javaClass.simpleName)
+            }
+            val (status, text) = outcome
+            if (status in 200..299) {
+                if (ok == null) return ApiResult.Ok(Unit) as ApiResult<T>
+                return try {
+                    ApiResult.Ok(json.decodeFromString(ok, text))
+                } catch (e: Exception) {
+                    ApiResult.Unavailable("bad response")
+                }
+            }
+            val code = errorCode(text)
+            when {
+                status == 401 -> {
+                    if (refreshed) return ApiResult.Unauthorized
+                    refreshed = true
+                    token = auth.idToken(forceRefresh = true) ?: return ApiResult.Unauthorized
+                }
+                status == 403 && code == "ACCOUNT_SUSPENDED" -> return ApiResult.Suspended
+                status == 404 && code == "ACCOUNT_NOT_FOUND" -> return ApiResult.NotFound
+                else -> return ApiResult.Unavailable(code ?: "HTTP $status")
+            }
+        }
+    }
+
+    private fun execute(method: String, url: okhttp3.HttpUrl, body: String?, token: String): Pair<Int, String> {
+        val requestBody: RequestBody? = when {
+            body != null -> body.toRequestBody(JSON_TYPE)
+            method == "GET" || method == "DELETE" -> null
+            else -> ByteArray(0).toRequestBody(null)
+        }
+        val request = Request.Builder().url(url)
+            .header("Authorization", "Bearer $token")
+            .header("Accept", "application/json")
+            .method(method, requestBody)
+            .build()
+        http.newCall(request).execute().use { r -> return r.code to (r.body?.string().orEmpty()) }
+    }
+
+    private fun errorCode(text: String): String? = try {
+        json.decodeFromString(ProblemBody.serializer(), text).code
+    } catch (e: Exception) {
+        null
+    }
+
+    private companion object {
+        val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
+        val json = Json { explicitNulls = false; ignoreUnknownKeys = true }
+    }
+}
