@@ -169,7 +169,9 @@ class HybridTurnRunner(
             lite(text, takeAmbient(text), category = null, language, charged = false, safetyLine = safetyLine)
             return
         }
-        when (val route = planner.route(text, limits, usage, spent, date, knownPlaces)) {
+        val route = planner.route(text, limits, usage, spent, date, knownPlaces)
+        Log.i(TAG, "route=$route plan turns=${usage.turns}/${limits.dailyTurns} live=${usage.liveTurns}/${limits.liveTurnsPerDay}")
+        when (route) {
             is TurnRoute.Shortcut -> shortcut(text, route.command, capped = !LiveBudget.turnAllowed(limits, usage), language)
             TurnRoute.Capped -> capped(language)
             is TurnRoute.Lite -> lite(text, takeAmbient(text), route.category, language, charged = true)
@@ -240,7 +242,9 @@ class HybridTurnRunner(
         Log.d(TAG, "lite turn: ${userText.take(40)}")
         stats.lite()
         val clip = category?.let { clips.filler(it, language) }
+        val sentAt = System.currentTimeMillis()
         val filler = clip?.let { launch(audioDispatcher) { play(it) } }
+        if (clip != null) Log.i(TAG, "filler ${category} started ${System.currentTimeMillis() - sentAt}ms after the turn (${clip.size / 48} ms of audio)")
         val costs = earlier.toMutableList()
         val checkpoint = chat.checkpoint()
         try {
@@ -294,6 +298,7 @@ class HybridTurnRunner(
                 null
             }
             if (reply != null) {
+                Log.i(TAG, "live reply: first audio ${reply.firstAudioMs}ms cut=$cut")
                 if (!cut && reply.firstAudioMs == null) {
                     // Nothing heard: answer with flash-lite rather than leave the driver in silence.
                     Log.w(TAG, "persona said nothing, answering with flash-lite")
@@ -392,6 +397,7 @@ class HybridTurnRunner(
             try {
                 val reply = voice.say(text, ::noTools)
                 costs += reply.costs
+                Log.i(TAG, "reader: first audio ${reply.firstAudioMs}ms cut=$cut")
                 if (reply.firstAudioMs != null || cut) {
                     stats.read()
                     return costs
