@@ -10,9 +10,16 @@ __EMO_DEV_HOST__ {
 	request_body {
 		max_size 6MB
 	}
+	# Caddy already redacts Authorization (the proxy's internal secret travels as a Bearer token);
+	# X-Internal-Secret is dropped too in case an old client still sends it.
 	log {
 		output stdout
-		format json
+		format filter {
+			wrap json
+			fields {
+				request>headers>X-Internal-Secret delete
+			}
+		}
 	}
 	reverse_proxy emo-api-dev:3000
 }
@@ -30,7 +37,12 @@ __EMO_DEV_HOST__ {
 # 	}
 # 	log {
 # 		output stdout
-# 		format json
+# 		format filter {
+# 			wrap json
+# 			fields {
+# 				request>headers>X-Internal-Secret delete
+# 			}
+# 		}
 # 	}
 # 	reverse_proxy emo-api-prod:3000
 # }

@@ -11,7 +11,8 @@ describe('GET /internal/denylist', () => {
   let pool: Pool;
   const nowMs = Date.parse('2026-12-10T12:00:00Z');
   const clock = { now: () => new Date(nowMs) };
-  const get = (headers: Record<string, string> = { 'x-internal-secret': 'test-internal-secret' }) => app.inject({ method: 'GET', url: '/internal/denylist', headers });
+  const SECRET = process.env.INTERNAL_SECRET!;
+  const get = (headers: Record<string, string> = { authorization: `Bearer ${SECRET}` }) => app.inject({ method: 'GET', url: '/internal/denylist', headers });
   const user = (id: string, banned = false) => pool.query('INSERT INTO emo.users (id, banned_at) VALUES ($1, $2)', [id, banned ? new Date(nowMs) : null]);
 
   beforeAll(async () => {
@@ -32,8 +33,16 @@ describe('GET /internal/denylist', () => {
     await pool.query('TRUNCATE emo.usage_rollups');
   });
 
-  it('rejects a missing, wrong or different-length secret with 401 INVALID_INTERNAL_SECRET', async () => {
-    for (const headers of [{} as Record<string, string>, { 'x-internal-secret': 'nope' }, { 'x-internal-secret': 'test-internal-secret-and-more' }]) {
+  it('rejects a missing, wrong, different-length or non-Bearer secret with 401 INVALID_INTERNAL_SECRET', async () => {
+    const cases: Array<Record<string, string>> = [
+      {},
+      { authorization: 'Bearer nope' },
+      { authorization: `Bearer ${SECRET}-and-more` },
+      { authorization: SECRET }, // no Bearer scheme
+      { authorization: 'Bearer ' },
+      { 'x-internal-secret': SECRET }, // the old header is no longer read: it would land in Caddy's access log
+    ];
+    for (const headers of cases) {
       const res = await get(headers);
       expect(res.statusCode).toBe(401);
       expect(res.json().code).toBe('INVALID_INTERNAL_SECRET');
@@ -68,7 +77,7 @@ describe('GET /internal/denylist', () => {
     await lateApp.getHttpAdapter().getInstance().ready();
     await user('u1');
     await pool.query("INSERT INTO emo.usage_rollups (user_id, month, cost_inr) VALUES ('u1','2026-12',5), ('u1','2027-01',2)");
-    const res = await lateApp.inject({ method: 'GET', url: '/internal/denylist', headers: { 'x-internal-secret': 'test-internal-secret' } });
+    const res = await lateApp.inject({ method: 'GET', url: '/internal/denylist', headers: { authorization: `Bearer ${SECRET}` } });
     expect(res.json().spendInr).toEqual({ u1: 2 });
     await lateApp.close();
   });

@@ -20,7 +20,7 @@ const envSchema = z
     PLAY_PACKAGE_NAME: z.string().min(1).default('com.amit.emopal'),
     RTDN_AUDIENCE: optional(z.string()),
     RTDN_SERVICE_ACCOUNT_EMAIL: optional(z.string().email()),
-    INTERNAL_SECRET: z.string().min(1),
+    INTERNAL_SECRET: z.string().min(32),
     BQ_PROJECT: z.string().min(1),
     BQ_DATASET: z.string().min(1),
     BQ_TABLE: z.string().min(1),

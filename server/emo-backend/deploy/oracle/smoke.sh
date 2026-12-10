@@ -31,7 +31,7 @@ ENV_ARGS=(
   --add-host=host.docker.internal:host-gateway
   -e APP_ENV=dev
   -e "DATABASE_URL=$DB_URL"
-  -e INTERNAL_SECRET=smoke-secret
+  -e INTERNAL_SECRET=smoke-internal-secret-0123456789abcdef
   -e FIREBASE_PROJECT_ID=emo-smoke
 )
 docker compose -f docker-compose.test.yml exec -T db psql -U emo -d emo_test -q \
