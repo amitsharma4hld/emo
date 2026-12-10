@@ -6,7 +6,7 @@ import type { UsageWarehouse } from '../bigquery/bigquery';
 import { Errors } from '../common/errors';
 import { BIGQUERY, FIREBASE_ADMIN } from '../common/tokens';
 import { DB, type Database } from '../database/database.module';
-import { anonymiseQueue, devices, users } from '../database/schema';
+import { anonymiseQueue, devices, usageRollups, users } from '../database/schema';
 import type { PlanName, PlanSource } from '../plans/effective-plan';
 import { EffectivePlanService } from '../plans/effective-plan.service';
 import type { PlanLimits } from '../plans/plan-limits.service';
@@ -103,11 +103,19 @@ export class UsersService {
       });
   }
 
-  /** Deletes the account. Allowed for banned users. Deletion never waits on BigQuery: a failed anonymisation is queued for a later job. */
+  /**
+   * Deletes the account. Allowed for banned users. Deletion never waits on BigQuery. The uid always stays in
+   * anonymise_queue: the proxy keeps accepting the deleted user's ID token for up to an hour, so telemetry that
+   * lands after this call is anonymised by the daily drain (which also removes any usage_rollups the hourly
+   * rollup recreated).
+   */
   async deleteAccount(uid: string): Promise<void> {
     await this.requireAccount(uid);
-    await this.anonymiseOrQueue(uid);
-    await this.db.delete(users).where(eq(users.id, uid)); // devices cascade
+    await this.anonymiseAndQueue(uid);
+    await this.db.transaction(async (tx) => {
+      await tx.delete(usageRollups).where(eq(usageRollups.userId, uid)); // no FK, so no cascade
+      await tx.delete(users).where(eq(users.id, uid)); // devices, subscriptions, plan_grants, sync_records cascade
+    });
     try {
       await this.firebase.deleteUser(uid);
     } catch (err) {
@@ -116,11 +124,10 @@ export class UsersService {
     }
   }
 
-  private async anonymiseOrQueue(uid: string): Promise<void> {
+  private async anonymiseAndQueue(uid: string): Promise<void> {
     await this.db.insert(anonymiseQueue).values({ userId: uid }).onConflictDoNothing();
     try {
-      await this.warehouse.anonymiseUser(uid);
-      await this.db.delete(anonymiseQueue).where(eq(anonymiseQueue.userId, uid));
+      await this.warehouse.anonymiseUser(uid); // the queue row stays; see deleteAccount
     } catch (err) {
       const message = (err as Error).message ?? String(err);
       this.logger.warn(`Anonymise queued for ${uid}: ${message.slice(0, 200)}`);

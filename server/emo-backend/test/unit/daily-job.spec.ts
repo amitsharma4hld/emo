@@ -100,8 +100,32 @@ describe('DailyJob and UsageRollupJob', () => {
     expect(dumped).toHaveLength(1); // the backup still ran
   });
 
+  it('skips queue rows younger than 2 hours (a deleted user\'s token works for up to an hour) and processes older ones', async () => {
+    const ago = (ms: number) => new Date(now.getTime() - ms).toISOString();
+    await pool.query('INSERT INTO emo.anonymise_queue (user_id, requested_at) VALUES ($1, $2), ($3, $4), ($5, $6)', [
+      'u-1h', ago(60 * 60_000),
+      'u-119m', ago(119 * 60_000),
+      'u-3h', ago(3 * 60 * 60_000),
+    ]);
+    await build().daily.run();
+    expect(warehouse.anonymised).toEqual(['u-3h']);
+    expect((await pool.query('SELECT user_id FROM emo.anonymise_queue ORDER BY user_id')).rows.map((r) => r.user_id)).toEqual(['u-119m', 'u-1h']);
+  });
+
+  it('deletes the usage_rollups of each user it anonymises (the hourly rollup may have recreated them)', async () => {
+    await pool.query("INSERT INTO emo.anonymise_queue (user_id, requested_at) VALUES ('gone', '2026-12-09T00:00:00Z'), ('stuck', '2026-12-09T00:00:00Z')");
+    await pool.query("INSERT INTO emo.usage_rollups (user_id, month, cost_inr) VALUES ('gone','2026-12',4), ('stuck','2026-12',2), ('alive','2026-12',1)");
+    const real = warehouse.anonymiseUser.bind(warehouse);
+    warehouse.anonymiseUser = async (uid: string) => {
+      if (uid === 'stuck') throw new Error('streaming buffer');
+      return real(uid);
+    };
+    await build().daily.run();
+    expect((await pool.query('SELECT user_id FROM emo.usage_rollups ORDER BY user_id')).rows.map((r) => r.user_id)).toEqual(['alive', 'stuck']);
+  });
+
   it('drains at most 100 queue rows per run', async () => {
-    await pool.query("INSERT INTO emo.anonymise_queue (user_id) SELECT 'q' || g FROM generate_series(1, 105) g");
+    await pool.query("INSERT INTO emo.anonymise_queue (user_id, requested_at) SELECT 'q' || g, '2026-12-09T00:00:00Z' FROM generate_series(1, 105) g");
     await build().daily.run();
     expect(warehouse.anonymised).toHaveLength(100);
     expect((await pool.query('SELECT count(*)::int AS n FROM emo.anonymise_queue')).rows[0].n).toBe(5);

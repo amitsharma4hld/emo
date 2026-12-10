@@ -33,7 +33,7 @@ describe('/v1/me', () => {
 
   beforeEach(async () => {
     await pool.query('TRUNCATE emo.users CASCADE');
-    await pool.query('TRUNCATE emo.anonymise_queue');
+    await pool.query('TRUNCATE emo.anonymise_queue, emo.usage_rollups');
     warehouse.failWith = null;
     warehouse.anonymised = [];
     admin.deleted = [];
@@ -136,10 +136,27 @@ describe('/v1/me', () => {
     expect(admin.deleted).toEqual(['u1']);
   });
 
-  it('removes the anonymise queue row when anonymisation succeeds', async () => {
+  it('keeps the anonymise queue row even when the inline anonymisation succeeds, for telemetry that arrives later', async () => {
     await signUp('u1');
     expect((await call('DELETE', '/v1/me', 'u1')).statusCode).toBe(204);
-    expect((await pool.query('SELECT 1 FROM emo.anonymise_queue')).rowCount).toBe(0);
+    expect(warehouse.anonymised).toEqual(['u1']);
+    expect((await pool.query('SELECT user_id, attempts, last_error FROM emo.anonymise_queue')).rows).toEqual([{ user_id: 'u1', attempts: 0, last_error: null }]);
+  });
+
+  it('leaves no row behind for the uid in users, devices, subscriptions, plan_grants, sync_records or usage_rollups', async () => {
+    await signUp('u1');
+    await signUp('u2');
+    await call('PUT', '/v1/me/device', 'u1', { fcmToken: 'tok-z', appVersion: '1.0' });
+    await pool.query("INSERT INTO emo.subscriptions (user_id, product_id, purchase_token, state) VALUES ('u1','emo_plus','pt-u1','ACTIVE')");
+    await pool.query("INSERT INTO emo.plan_grants (user_id, plan) VALUES ('u1','PRO')");
+    await pool.query("INSERT INTO emo.sync_records (user_id, kind, id, payload, updated_at, server_updated_at) VALUES ('u1','pet',gen_random_uuid(),'{}',now(),now())");
+    await pool.query("INSERT INTO emo.usage_rollups (user_id, month, cost_inr) VALUES ('u1','2026-12',5), ('u1','2026-11',3), ('u2','2026-12',1)");
+    expect((await call('DELETE', '/v1/me', 'u1')).statusCode).toBe(204);
+    for (const table of ['users', 'devices', 'subscriptions', 'plan_grants', 'sync_records', 'usage_rollups']) {
+      const column = table === 'users' ? 'id' : 'user_id';
+      expect([table, (await pool.query(`SELECT 1 FROM emo.${table} WHERE ${column} = 'u1'`)).rowCount]).toEqual([table, 0]);
+    }
+    expect((await pool.query("SELECT 1 FROM emo.usage_rollups WHERE user_id = 'u2'")).rowCount).toBe(1);
   });
 
   it('still deletes (204) and queues the uid when the warehouse rejects the anonymisation', async () => {
