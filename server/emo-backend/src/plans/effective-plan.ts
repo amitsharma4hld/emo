@@ -2,6 +2,9 @@ export type PlanName = 'FREE' | 'PLUS' | 'PRO' | 'MAX';
 export type PlanSource = 'free' | 'play' | 'grant';
 export type SubState = 'ACTIVE' | 'IN_GRACE_PERIOD' | 'ON_HOLD' | 'PAUSED' | 'CANCELED' | 'EXPIRED' | 'REVOKED' | 'PENDING';
 
+/** A renewal notification may be late: ACTIVE and IN_GRACE_PERIOD subs keep their plan this long past expiresAt. */
+export const PLAY_EXPIRY_MARGIN_MS = 24 * 60 * 60 * 1000;
+
 const RANK: Record<PlanName, number> = { FREE: 0, PLUS: 1, PRO: 2, MAX: 3 };
 
 const PRODUCT_PLANS: Record<string, PlanName> = { emo_plus: 'PLUS', emo_pro: 'PRO', emo_max: 'MAX' };
@@ -28,7 +31,9 @@ export function effectivePlan({ subs, grants, now }: EffectivePlanInput): Effect
   const t = now.getTime();
   const candidates: EffectivePlanResult[] = [];
   for (const s of subs) {
-    const live = s.state === 'ACTIVE' || s.state === 'IN_GRACE_PERIOD' || (s.state === 'CANCELED' && s.expiresAt !== null && s.expiresAt.getTime() > t);
+    const live =
+      ((s.state === 'ACTIVE' || s.state === 'IN_GRACE_PERIOD') && (s.expiresAt === null || s.expiresAt.getTime() > t - PLAY_EXPIRY_MARGIN_MS)) ||
+      (s.state === 'CANCELED' && s.expiresAt !== null && s.expiresAt.getTime() > t);
     if (live) candidates.push({ plan: s.plan, source: 'play', expiresAt: s.expiresAt });
   }
   for (const g of grants) {

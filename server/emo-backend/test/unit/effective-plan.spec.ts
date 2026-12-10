@@ -45,6 +45,12 @@ describe('effectivePlan', () => {
     }
   });
 
+  it('keeps ACTIVE and IN_GRACE_PERIOD within 24 h past expiry, drops them after', () => {
+    expect(effectivePlan({ subs: [sub('PRO', 'ACTIVE', new Date(now.getTime() - 3600000))], grants: [], now }).plan).toBe('PRO');
+    expect(effectivePlan({ subs: [sub('PRO', 'ACTIVE', new Date(now.getTime() - 2 * day))], grants: [], now }).plan).toBe('FREE');
+    expect(effectivePlan({ subs: [sub('PRO', 'IN_GRACE_PERIOD', new Date(now.getTime() - 2 * day))], grants: [], now }).plan).toBe('FREE');
+  });
+
   it('ignores revoked and not-yet-started grants, and honours open-ended ones', () => {
     expect(effectivePlan({ subs: [], grants: [grant('MAX', { revokedAt: new Date(now.getTime() - 1000) })], now }).plan).toBe('FREE');
     expect(effectivePlan({ subs: [], grants: [grant('MAX', { startsAt: new Date(now.getTime() + day) })], now }).plan).toBe('FREE');
