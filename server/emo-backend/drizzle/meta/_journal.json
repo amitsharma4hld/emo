@@ -36,6 +36,13 @@
       "when": 1796900354599,
       "tag": "0004_brown_deathbird",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796900664537,
+      "tag": "0005_quiet_cerise",
+      "breakpoints": true
     }
   ]
 }

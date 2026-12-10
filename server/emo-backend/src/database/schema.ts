@@ -1,4 +1,4 @@
-import { boolean, index, integer, jsonb, pgSchema, primaryKey, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { boolean, index, integer, jsonb, numeric, pgSchema, primaryKey, text, timestamp, uuid } from 'drizzle-orm/pg-core';
 
 /**
  * Every EMO table lives in the `emo` schema. Exported so drizzle-kit owns it: the initial migration
@@ -105,3 +105,27 @@ export const syncRecords = emo.table(
   },
   (t) => [primaryKey({ columns: [t.userId, t.kind, t.id] }), index('sync_records_user_server_updated_idx').on(t.userId, t.serverUpdatedAt)],
 );
+
+/** Month-to-date usage per user copied from the warehouse by the hourly rollup; the proxy's spend ceiling reads it. `month` is Asia/Kolkata `YYYY-MM`. */
+export const usageRollups = emo.table(
+  'usage_rollups',
+  {
+    userId: text('user_id').notNull(), // no FK: usage can outlive or precede the user row
+    month: text('month').notNull(),
+    turns: integer('turns').notNull().default(0),
+    liveTurns: integer('live_turns').notNull().default(0),
+    costInr: numeric('cost_inr', { precision: 12, scale: 4, mode: 'number' }).notNull().default(0),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.month] })],
+);
+
+/** One row per scheduled-job run (keep-alive, rollup, backup, anonymise drain). */
+export const jobRuns = emo.table('job_runs', {
+  id: integer('id').primaryKey().generatedAlwaysAsIdentity(),
+  name: text('name').notNull(),
+  startedAt: timestamp('started_at', { withTimezone: true }).notNull(),
+  finishedAt: timestamp('finished_at', { withTimezone: true }),
+  ok: boolean('ok').notNull(),
+  detail: text('detail'),
+});

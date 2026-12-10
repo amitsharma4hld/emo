@@ -8,6 +8,7 @@ import {
   BIGQUERY,
   CLOCK,
   type Clock,
+  DUMPER,
   FIREBASE_ADMIN,
   FIREBASE_VERIFIER,
   PLAY_CLIENT,
@@ -16,6 +17,9 @@ import {
 } from './common/tokens';
 import { ENV, type Env, loadEnv } from './config/env';
 import { DatabaseModule } from './database/database.module';
+import { InternalModule } from './internal/internal.module';
+import { type Dumper, PgDumper } from './jobs/backup';
+import { JobsModule } from './jobs/jobs.module';
 import { HealthController } from './health/health.controller';
 import { PlayModule } from './play/play.module';
 import { GooglePlayClient, type PlayClient } from './play/play-client';
@@ -32,6 +36,7 @@ export interface Providers {
   [BIGQUERY]: UsageWarehouse;
   [FIREBASE_ADMIN]: FirebaseAdmin;
   [CLOCK]: Clock;
+  [DUMPER]: Dumper;
 }
 
 /** Real defaults. Each implementation loads its Google library and credentials on first use, never at boot. */
@@ -43,6 +48,7 @@ function defaultProviders(env: Env): Providers {
     [BIGQUERY]: new BigQueryUsageWarehouse(env),
     [FIREBASE_ADMIN]: new FirebaseAdminClient(env),
     [CLOCK]: systemClock,
+    [DUMPER]: new PgDumper(),
   };
 }
 
@@ -51,7 +57,7 @@ function defaultProviders(env: Env): Providers {
 export class ProvidersModule {
   static register(env: Env, overrides: Partial<Providers> = {}): DynamicModule {
     const merged = { ...defaultProviders(env), ...overrides };
-    const tokens = [FIREBASE_VERIFIER, PLAY_CLIENT, RTDN_VERIFIER, BIGQUERY, FIREBASE_ADMIN, CLOCK] as const;
+    const tokens = [FIREBASE_VERIFIER, PLAY_CLIENT, RTDN_VERIFIER, BIGQUERY, FIREBASE_ADMIN, CLOCK, DUMPER] as const;
     const providers = [
       { provide: ENV, useValue: env },
       ...tokens.map((token) => ({ provide: token, useValue: merged[token] })),
@@ -62,11 +68,13 @@ export class ProvidersModule {
 
 @Module({})
 export class AppModule {
-  static register(overrides: Partial<Providers> = {}): DynamicModule {
+  /** `scheduled` turns the cron triggers on; it defaults to on except in tests. The one-shot run-daily entry passes false. */
+  static register(overrides: Partial<Providers> = {}, options: { scheduled?: boolean } = {}): DynamicModule {
     const env = loadEnv();
+    const scheduled = options.scheduled ?? env.APP_ENV !== 'test';
     return {
       module: AppModule,
-      imports: [ProvidersModule.register(env, overrides), DatabaseModule, PlansModule, UsersModule, PlayModule, SyncModule],
+      imports: [ProvidersModule.register(env, overrides), DatabaseModule, PlansModule, UsersModule, PlayModule, SyncModule, InternalModule, JobsModule.register(scheduled)],
       controllers: [HealthController],
       providers: [{ provide: APP_FILTER, useClass: ProblemDetailsFilter }],
     };
