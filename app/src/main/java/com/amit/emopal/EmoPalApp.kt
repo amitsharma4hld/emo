@@ -27,11 +27,13 @@ class EmoPalApp : Application(), Configuration.Provider {
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
-        super.onCreate()
+        // Must run BEFORE super.onCreate(): Hilt injects this class's @Inject fields there, and any of
+        // them may (transitively) build FirebaseAuthSession, which needs FirebaseApp to already exist.
         // No google-services plugin: initialise Firebase from BuildConfig, only when it is configured.
         FirebaseBootstrap.options(
             BuildConfig.FIREBASE_APP_ID, BuildConfig.FIREBASE_API_KEY, BuildConfig.FIREBASE_PROJECT_ID,
         )?.let { if (FirebaseApp.getApps(this).isEmpty()) FirebaseApp.initializeApp(this, it) }
+        super.onCreate()
         appScope.launch { planLimits.refresh() }
         appScope.launch { entitlements.refresh() }
         FillerRecordingWorker.enqueue(this)

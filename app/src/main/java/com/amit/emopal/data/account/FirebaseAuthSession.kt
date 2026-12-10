@@ -31,22 +31,35 @@ class FirebaseAuthSession @Inject constructor(
     @ApplicationContext private val context: Context,
 ) : AuthSession {
 
-    // EmoPalApp initialises FirebaseApp only when options exist; without it FirebaseAuth.getInstance() throws.
-    private val auth: FirebaseAuth? = runCatching {
-        if (FirebaseApp.getApps(context).isEmpty()) null else FirebaseAuth.getInstance()
-    }.getOrNull()
+    // Resolved lazily: FirebaseAuth only exists once FirebaseApp has been initialised (EmoPalApp does
+    // that before Hilt injects), and a missing config must never crash. The auth-state listener that
+    // feeds `uid` is attached the first time auth becomes available.
+    private var attachedAuth: FirebaseAuth? = null
 
-    override val configured: Boolean = auth != null && BuildConfig.GOOGLE_WEB_CLIENT_ID.isNotBlank()
-
-    private val _uid = MutableStateFlow(auth?.currentUser?.uid)
-    override val uid: StateFlow<String?> = _uid.asStateFlow()
-
-    init {
-        auth?.addAuthStateListener { _uid.value = it.currentUser?.uid }
+    @Synchronized
+    private fun auth(): FirebaseAuth? {
+        attachedAuth?.let { return it }
+        val resolved = runCatching {
+            if (FirebaseApp.getApps(context).isEmpty()) null else FirebaseAuth.getInstance()
+        }.getOrNull() ?: return null
+        _uid.value = resolved.currentUser?.uid
+        resolved.addAuthStateListener { _uid.value = it.currentUser?.uid }
+        attachedAuth = resolved
+        return resolved
     }
 
+    private val _uid = MutableStateFlow<String?>(null)
+    override val uid: StateFlow<String?>
+        get() {
+            auth()
+            return _uid.asStateFlow()
+        }
+
+    override val configured: Boolean
+        get() = BuildConfig.GOOGLE_WEB_CLIENT_ID.isNotBlank() && auth() != null
+
     override suspend fun signInWithGoogle(activity: Activity): SignInResult {
-        val firebaseAuth = auth
+        val firebaseAuth = auth()
         if (!configured || firebaseAuth == null) return SignInResult.NotConfigured
         return try {
             val option = GetGoogleIdOption.Builder()
@@ -79,7 +92,7 @@ class FirebaseAuthSession @Inject constructor(
     }
 
     override suspend fun idToken(forceRefresh: Boolean): String? {
-        val user = auth?.currentUser ?: return null
+        val user = auth()?.currentUser ?: return null
         return try {
             user.getIdToken(forceRefresh).await().token
         } catch (e: CancellationException) {
@@ -91,7 +104,7 @@ class FirebaseAuthSession @Inject constructor(
     }
 
     override suspend fun signOut() {
-        val firebaseAuth = auth ?: return
+        val firebaseAuth = auth() ?: return
         firebaseAuth.signOut()
         _uid.value = null
         try {
