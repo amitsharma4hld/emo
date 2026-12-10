@@ -2,7 +2,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Pool } from 'pg';
 import path from 'node:path';
-import { connectionOptions, decodeCaCert, isPooledUrl, resolveDatabaseUrl } from './connection';
+import { assertVerifiedTls, connectionOptions, decodeCaCert, isPooledUrl, resolveDatabaseUrl } from './connection';
 
 /**
  * Applies pending SQL migrations from ./drizzle (the initial one creates schema `emo`).
@@ -13,7 +13,9 @@ export async function runMigrations(databaseUrl: string): Promise<void> {
   if (isPooledUrl(databaseUrl)) {
     throw new Error('Migrations need a direct or session-mode connection (not port 6543): set DATABASE_URL_UNPOOLED');
   }
-  const pool = new Pool({ ...connectionOptions(databaseUrl, decodeCaCert(process.env.DATABASE_CA_CERT_B64)), max: 1, connectionTimeoutMillis: 15_000 });
+  const ca = decodeCaCert(process.env.DATABASE_CA_CERT_B64);
+  assertVerifiedTls(databaseUrl, ca);
+  const pool = new Pool({ ...connectionOptions(databaseUrl, ca), max: 1, connectionTimeoutMillis: 15_000 });
   try {
     await migrate(drizzle(pool), { migrationsFolder: path.resolve(__dirname, '../../drizzle') });
   } finally {

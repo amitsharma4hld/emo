@@ -9,9 +9,14 @@ containers, network and database are never touched by `deploy.sh`.
 1. `sudo mkdir -p /opt/emo/secrets && sudo chown -R $USER /opt/emo`
 2. Copy this directory to `/opt/emo` (CI does this with rsync on every deploy).
 3. Create `/opt/emo/secrets/dev.env` (and `prod.env` later) from `server.env.example`, `chmod 600`.
-   Secret names: `DATABASE_URL`, `DATABASE_URL_UNPOOLED`, `GOOGLE_SERVICE_ACCOUNT_B64`,
+   Secret names: `DATABASE_URL`, `DATABASE_URL_UNPOOLED`, `DATABASE_CA_CERT_B64`, `GOOGLE_SERVICE_ACCOUNT_B64`,
    `INTERNAL_SECRET`, `RTDN_AUDIENCE`, `RTDN_SERVICE_ACCOUNT_EMAIL`, `SUPER_ADMIN_EMAIL`.
    `DATABASE_URL` must be the Supabase **session pooler on port 5432**; 6543 is refused at startup.
+   Also set `DATABASE_CA_CERT_B64`: Supabase dashboard > Project Settings > Database > SSL Configuration >
+   *Download certificate* (`prod-ca-2021.crt`), then `base64 < prod-ca-2021.crt | tr -d '\n'`. The API and
+   the migration runner refuse any non-local database without verified TLS (a configured CA, or
+   `sslmode=verify-full` / `verify-ca` in the URL), so a dashboard URL without `sslmode` can't silently
+   connect in plain text. The daily `pg_dump` uses the same CA.
 4. `./setup-network.sh [hostname]` creates `emo_edge` and renders `emo.caddy`
    (default host `emo-api-dev.130-210-50-176.sslip.io`). It prints the Purely edits below.
 5. Log in to ghcr.io on the VM if the image is private, then `./deploy.sh dev <git-sha>`.

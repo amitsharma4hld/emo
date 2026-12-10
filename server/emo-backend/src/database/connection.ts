@@ -67,6 +67,28 @@ export function connectionOptions(
   return { connectionString: parsed.toString(), enableChannelBinding: channelBinding === 'require' };
 }
 
+/** Hosts that may be reached without TLS: this machine, Docker's host alias, and test/compose containers. */
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]', 'host.docker.internal', 'postgres', 'db']);
+
+/**
+ * Refuses a non-local database unless the connection will verify TLS: a CA is configured and connectionOptions()
+ * applies it, or the URL says `sslmode=verify-ca|verify-full`. Otherwise a Supabase URL without `sslmode` (as the
+ * dashboard hands it out) would silently connect in plain text. The error names the host only, never the URL.
+ */
+export function assertVerifiedTls(url: string, caCertPem?: string): void {
+  const parsed = new URL(url);
+  if (LOCAL_HOSTS.has(parsed.hostname)) return;
+  const sslmode = parsed.searchParams.get('sslmode');
+  const isSupabaseHost = /\.supabase\.(com|co)$/.test(parsed.hostname);
+  const caApplies = !!caCertPem && sslmode !== 'disable' && (!!sslmode || isSupabaseHost);
+  if (caApplies || sslmode === 'verify-ca' || sslmode === 'verify-full') return;
+  throw new Error(
+    `Refusing to connect to ${parsed.hostname} without verified TLS: set DATABASE_CA_CERT_B64 to the base64 of the ` +
+      `database's CA certificate (Supabase: Project Settings > Database > SSL Configuration), or add ` +
+      `sslmode=verify-full to the URL.`,
+  );
+}
+
 /** Decodes the optional base64 PEM of the database's CA certificate. */
 export function decodeCaCert(b64?: string): string | undefined {
   return b64 ? Buffer.from(b64, 'base64').toString('utf8') : undefined;
