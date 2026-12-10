@@ -26,6 +26,7 @@ class SyncCoordinator(
 ) {
     @OptIn(FlowPreview::class)
     fun start(scope: CoroutineScope) {
+        scope.launch { sync.finishPendingWipe() } // a sign-out interrupted before its wipe finished
         scope.launch {
             accountState.map { (it as? AccountState.Active)?.takeIf { a -> !a.offline }?.me?.user?.uid }
                 .distinctUntilChanged()

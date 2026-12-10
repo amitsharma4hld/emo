@@ -43,6 +43,12 @@ interface SyncStore : FaceFlags {
     /** Pulled records that couldn't be applied yet (a fact before its person). */
     fun pending(): List<SyncRecord>
     fun setPending(records: List<SyncRecord>)
+    /** The restore answer for [uid] (true = restore), kept until the first sync completes; null = not asked. */
+    fun restoreChoice(uid: String): Boolean?
+    fun setRestoreChoice(uid: String, restore: Boolean)
+    /** A sign-out / delete started but its wipe may not have finished. Written synchronously. */
+    fun wipePending(): Boolean
+    fun setWipePending(pending: Boolean)
 }
 
 class PrefsSyncStore(private val prefs: SharedPreferences) : SyncStore {
@@ -61,6 +67,11 @@ class PrefsSyncStore(private val prefs: SharedPreferences) : SyncStore {
     override fun setPending(records: List<SyncRecord>) {
         prefs.edit().apply { if (records.isEmpty()) remove(KEY_PENDING) else putString(KEY_PENDING, json.encodeToString(LIST, records)) }.apply()
     }
+    override fun restoreChoice(uid: String): Boolean? =
+        if (prefs.contains("restore:$uid")) prefs.getBoolean("restore:$uid", false) else null
+    override fun setRestoreChoice(uid: String, restore: Boolean) { prefs.edit().putBoolean("restore:$uid", restore).commit() }
+    override fun wipePending() = prefs.getBoolean(KEY_WIPE_PENDING, false)
+    override fun setWipePending(pending: Boolean) { prefs.edit().putBoolean(KEY_WIPE_PENDING, pending).commit() }
     override fun pulledFaceRegistered(uuid: String) = prefs.getBoolean("face:$uuid", false)
     override fun setPulledFaceRegistered(uuid: String, value: Boolean?) {
         prefs.edit().apply { if (value == null) remove("face:$uuid") else putBoolean("face:$uuid", value) }.apply()
@@ -70,6 +81,7 @@ class PrefsSyncStore(private val prefs: SharedPreferences) : SyncStore {
         const val NAME = "sync"
         private const val KEY_OWNER = "owner"
         private const val KEY_PENDING = "pending"
+        private const val KEY_WIPE_PENDING = "wipePending"
         private val LIST = ListSerializer(SyncRecord.serializer())
         private val json = Json { ignoreUnknownKeys = true }
     }
@@ -135,6 +147,10 @@ class SyncRepository(
 
     /** [allowPrompt] false (worker, sign-out): a first sync that needs the restore question does nothing. */
     suspend fun sync(allowPrompt: Boolean = true): SyncResult = mutex.withLock {
+        if (store.wipePending()) {
+            wipeNow()
+            return@withLock SyncResult.Aborted
+        }
         if (accountState.value !is AccountState.Active) return@withLock SyncResult.NotActive
         val uid = auth.uid.value ?: return@withLock SyncResult.NotActive
         val owner = store.owner()
@@ -143,8 +159,9 @@ class SyncRepository(
             log("sync: local data belongs to another account; wiping it")
             wiper.wipeAll(keepAccount = true)
         }
-        if (!store.hasSynced(uid)) firstSync(uid, allowPrompt)?.let { return@withLock it }
+        // From here on the local data is this account's (owner null = pre-accounts data, adopted by the first).
         store.setOwner(uid)
+        if (!store.hasSynced(uid)) firstSync(uid, allowPrompt)?.let { return@withLock it }
 
         // 1. Record local edits first, so a pulled record only wins if it's newer than them.
         val diff = SyncEngine.diff(sources.flatMap { it.rows() }, stateDao.all().map { it.toDomain() }, clock())
@@ -180,33 +197,41 @@ class SyncRepository(
 
     /**
      * First sync of this uid on this phone. Returns null to carry on with the normal sync, or a final result.
-     * Server has live records: local driver data too → ask (Yes replaces local, No keeps it and merges);
-     * no local driver data → take the server's copy without asking (so default settings and the newborn
-     * pet never overwrite the account's). Server empty → normal sync uploads local data.
+     * Server has a live record (looked for across pages): local driver data too → ask once, the answer is
+     * persisted (Yes replaces local; No keeps it, but rows still at their defaults take the account's copy,
+     * ruling R9); no local driver data → take the server's copy without asking (so default settings and the
+     * newborn pet never overwrite the account's). Server empty → normal sync uploads local data.
      */
     private suspend fun firstSync(uid: String, allowPrompt: Boolean): SyncResult? {
-        val first = ok(backend.syncPull(null), uid) { return it }
-        if (first.records.none { !it.deleted }) return null
-        val replaceLocal = if (sources.any { it.hasUserData() }) {
-            if (!allowPrompt) return SyncResult.NeedsRestoreDecision
-            val choice = ask()
-            if (auth.uid.value != uid) return SyncResult.Aborted
-            when (choice) {
-                RestoreChoice.Restore -> true
-                RestoreChoice.KeepLocal -> return null
-                RestoreChoice.Abort -> return SyncResult.Aborted
+        fun List<PullResult>.hasLive() = any { p -> p.records.any { !it.deleted } }
+        val pages = mutableListOf(ok(backend.syncPull(null), uid) { return it })
+        while (!pages.hasLive() && pages.last().more) pages += ok(backend.syncPull(pages.last().nextSince), uid) { return it }
+        if (!pages.hasLive()) return null
+        val restore: Boolean? = when {
+            !sources.any { it.hasUserData() } -> null
+            else -> store.restoreChoice(uid) ?: run {
+                if (!allowPrompt) return SyncResult.NeedsRestoreDecision
+                val choice = ask()
+                if (auth.uid.value != uid || choice == RestoreChoice.Abort) return SyncResult.Aborted
+                (choice == RestoreChoice.Restore).also { store.setRestoreChoice(uid, it) }
             }
-        } else false
+        }
         if (auth.uid.value != uid) return SyncResult.Aborted
-        val pages = mutableListOf(first)
         while (pages.last().more) pages += ok(backend.syncPull(pages.last().nextSince), uid) { return it }
 
+        if (restore == false) {
+            // Keep local, but this phone's defaults never overwrite the account's pet name, settings or stats.
+            val defaults = sources.flatMap { s -> s.defaultRowUuids().map { s.kind to it } }.toSet()
+            for (r in pages.flatMap { it.records }) {
+                if (!r.deleted && (r.kind to r.id) in defaults) applyRecord(r, force = true)
+            }
+            return null // the normal sync diffs, pulls everything (from the start) and pushes local data
+        }
         stateDao.clear()
-        if (replaceLocal) {
+        if (restore == true) {
             val keep = pages.flatMap { it.records }.filter { !it.deleted }.groupBy({ it.kind }, { it.id })
             for (s in sources.reversed()) s.clear(keep[s.kind].orEmpty().toSet()) // facts before people
         }
-        store.setOwner(uid)
         var since: String? = null
         val deferred = store.pending().toMutableList()
         for (page in pages) {
@@ -309,13 +334,28 @@ class SyncRepository(
         return SignOutResult.Done
     }
 
-    /** Signs out (the companion stops as the account leaves Active) and wipes this phone's personal data. */
+    /**
+     * Signs out (the companion stops as the account leaves Active) and wipes this phone's personal data.
+     * The wipe is marked pending first, so a crash in between is finished by [finishPendingWipe] / the next sync.
+     */
     suspend fun signOutAnyway() {
         abortRestorePrompt()
         mutex.withLock {
+            store.setWipePending(true)
             auth.signOut()
-            wiper.wipeAll()
+            wipeNow()
         }
+    }
+
+    /** At startup: completes a sign-out / delete wipe that was interrupted. */
+    suspend fun finishPendingWipe() = mutex.withLock {
+        if (store.wipePending()) wipeNow()
+    }
+
+    /** Clears everything, the pending flag included (it lives in the wiped sync prefs). */
+    private suspend fun wipeNow() {
+        wiper.wipeAll()
+        store.setWipePending(false)
     }
 
     /** Deletes the account on the server; only on success signs out and wipes (no final sync). */

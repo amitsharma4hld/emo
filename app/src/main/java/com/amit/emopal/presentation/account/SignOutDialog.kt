@@ -16,3 +16,20 @@ fun SignOutDialog(onRetry: () -> Unit, onSignOutAnyway: () -> Unit, onDismiss: (
         dismissButton = { TextButton(onClick = onSignOutAnyway) { Text("Sign out anyway") } },
     )
 }
+
+/** Suspended accounts can't sync: signing out removes what this phone holds, unsaved memory included. */
+@Composable
+fun SuspendedSignOutDialog(onSignOutAnyway: () -> Unit, onCancel: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text("Sign out?") },
+        text = {
+            Text(
+                "Your account can't save anything right now, so any of EMO's memory on this phone that " +
+                    "isn't saved to your account yet will be removed when you sign out."
+            )
+        },
+        confirmButton = { TextButton(onClick = onSignOutAnyway) { Text("Sign out anyway") } },
+        dismissButton = { TextButton(onClick = onCancel) { Text("Cancel") } },
+    )
+}

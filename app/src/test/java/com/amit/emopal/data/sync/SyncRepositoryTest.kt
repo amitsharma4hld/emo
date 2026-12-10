@@ -85,6 +85,12 @@ class SyncRepositoryTest {
         var ownerUid: String? = null
         var pendingRecords: List<SyncRecord> = emptyList()
         val flags = mutableMapOf<String, Boolean>()
+        val choices = mutableMapOf<String, Boolean>()
+        var wipePendingFlag = false
+        override fun restoreChoice(uid: String) = choices[uid]
+        override fun setRestoreChoice(uid: String, restore: Boolean) { choices[uid] = restore }
+        override fun wipePending() = wipePendingFlag
+        override fun setWipePending(pending: Boolean) { wipePendingFlag = pending }
         override fun hasSynced(uid: String) = uid in synced
         override fun lastSince(uid: String) = since[uid]
         override fun setLastSince(uid: String, since: String?) { synced += uid; this.since[uid] = since }
@@ -94,13 +100,14 @@ class SyncRepositoryTest {
         override fun setPending(records: List<SyncRecord>) { pendingRecords = records }
         override fun pulledFaceRegistered(uuid: String) = flags[uuid] ?: false
         override fun setPulledFaceRegistered(uuid: String, value: Boolean?) { if (value == null) flags.remove(uuid) else flags[uuid] = value }
-        fun clear() { synced.clear(); since.clear(); ownerUid = null; pendingRecords = emptyList(); flags.clear() }
+        fun clear() { synced.clear(); since.clear(); ownerUid = null; pendingRecords = emptyList(); flags.clear(); choices.clear(); wipePendingFlag = false }
     }
 
     private class FakeWipe(val store: MemStore, val stateDao: FakeSyncStateDao, val source: FakeSource) : LocalWipe {
         val wipes = mutableListOf<Boolean>()
+        var onWipe: () -> Unit = {}
         override suspend fun wipeAll(keepAccount: Boolean) {
-            wipes += keepAccount; store.clear(); stateDao.rows.clear(); source.rows.clear()
+            onWipe(); wipes += keepAccount; store.clear(); stateDao.rows.clear(); source.rows.clear()
         }
     }
 
@@ -364,4 +371,156 @@ class SyncRepositoryTest {
         assertEquals(0, auth.signedOut)
         assertEquals("x", source.rows["a"])
     }
+
+    // Fix round 1.
+
+    @Test fun keep_local_lets_the_account_win_for_rows_still_at_their_defaults() = runTest {
+        val petDao = FakePetDao().apply { pets[1] = com.amit.emopal.data.local.PetEntity(1, PetSyncSource.DEFAULT_NAME) }
+        val prefs = MemProactiveState()
+        val memoryDao = FakeMemoryDao()
+        memoryDao.insertFact(com.amit.emopal.data.local.MemoryFactEntity(personId = null, category = "FOOD", fact = "no onions", createdAt = 5L))
+        val sources = listOf(
+            PetSyncSource(petDao),
+            PersonSyncSource(memoryDao),
+            MemoryFactSyncSource(memoryDao),
+            SettingSyncSource(ProactiveSettingsAccess(prefs, com.amit.emopal.domain.service.PersonaController(prefs))),
+        )
+        val old = "2026-12-01T00:00:00Z"
+        val petId = com.amit.emopal.domain.sync.StableIds.uuidFor("pet", "1")
+        val personaId = com.amit.emopal.domain.sync.StableIds.uuidFor("setting", "persona")
+        val serverPage = page(
+            SyncRecord("pet", petId, payload("Rocky"), old, false),
+            SyncRecord("setting", personaId, JsonObject(mapOf("key" to JsonPrimitive("persona"), "value" to JsonPrimitive("ROAD_TRIP"))), old, false),
+        )
+        backend.pages += serverPage
+        backend.pages += serverPage
+        val r = SyncRepository(auth, accountState, backend, stateDao, sources, store, wipe, clock = { now }, log = {})
+        val job = async { r.sync() }
+        runCurrent()
+        assertTrue(r.restorePrompt.value)
+        r.answerRestore(false)
+        assertEquals(SyncResult.Ok, job.await())
+        assertEquals("Rocky", petDao.pets[1]!!.name)
+        assertEquals(com.amit.emopal.domain.model.DrivePersona.ROAD_TRIP, prefs.persona())
+        assertEquals("no onions", memoryDao.facts.single().fact)
+        val pushedKinds = backend.pushed.map { it.kind }
+        assertTrue("fact pushed", "memory_fact" in pushedKinds)
+        assertFalse("default pet not pushed", petId in backend.pushed.map { it.id })
+        assertFalse("server persona not overwritten", personaId in backend.pushed.map { it.id })
+    }
+
+    @Test fun owner_is_recorded_even_when_the_first_sync_stops_early() = runTest {
+        source.rows["local"] = "mine"
+        backend.pages += page(rec("srv", "server", "2026-12-01T00:00:00Z"))
+        assertEquals(SyncResult.NeedsRestoreDecision, repo().sync(allowPrompt = false))
+        assertEquals("u1", store.ownerUid)
+
+        store.ownerUid = null
+        backend.pages += ApiResult.Unavailable("io")
+        assertTrue(repo().sync() is SyncResult.Failed)
+        assertEquals("u1", store.ownerUid)
+    }
+
+    @Test fun a_second_account_wipes_the_first_accounts_data_before_any_pull_or_push() = runTest {
+        source.rows["first"] = "secret"
+        backend.pages += ApiResult.Unavailable("io")
+        assertTrue(repo().sync() is SyncResult.Failed) // first account: owner recorded, nothing synced
+        backend.calls.clear()
+        var callsAtWipe = -1
+        wipe.onWipe = { callsAtWipe = backend.calls.size }
+        auth.uid.value = "u2"
+        accountState.value = AccountState.Active(me.copy(user = MeUser(uid = "u2")), offline = false)
+        repo().sync()
+        assertEquals(listOf(true), wipe.wipes)
+        assertEquals(0, callsAtWipe)
+        assertFalse(backend.pushed.any { it.id == "first" })
+        assertEquals("u2", store.ownerUid)
+    }
+
+    @Test fun sign_out_marks_the_wipe_pending_before_signing_out() = runTest {
+        alreadySynced()
+        var pendingAtSignOut = false
+        val r = SyncRepository(
+            object : AuthSession by auth {
+                override suspend fun signOut() { pendingAtSignOut = store.wipePendingFlag; auth.signOut() }
+            },
+            accountState, backend, stateDao, listOf(source), store, wipe, clock = { now }, log = {},
+        )
+        r.signOutAnyway()
+        assertTrue(pendingAtSignOut)
+        assertFalse(store.wipePendingFlag) // cleared by the wipe itself
+    }
+
+    @Test fun an_unfinished_wipe_is_finished_at_startup_and_before_any_sync() = runTest {
+        alreadySynced()
+        source.rows["a"] = "left behind"
+        store.wipePendingFlag = true
+        repo().finishPendingWipe()
+        assertEquals(listOf(false), wipe.wipes)
+        assertTrue(source.rows.isEmpty())
+
+        source.rows["b"] = "left behind"
+        store.wipePendingFlag = true
+        assertEquals(SyncResult.Aborted, repo().sync())
+        assertEquals(listOf(false, false), wipe.wipes)
+        assertTrue(backend.calls.isEmpty())
+    }
+
+    @Test fun the_restore_answer_is_remembered_when_the_rest_of_the_pull_fails() = runTest {
+        source.rows["local"] = "mine"
+        backend.pages += page(rec("srv", "server", "2026-12-01T00:00:00Z"), more = true, next = "c1")
+        backend.pages += ApiResult.Unavailable("io")
+        val r = repo()
+        val job = async { r.sync() }
+        runCurrent()
+        r.answerRestore(true)
+        assertTrue(job.await() is SyncResult.Failed)
+        assertEquals(true, store.choices["u1"])
+
+        backend.pages += page(rec("srv", "server", "2026-12-01T00:00:00Z"))
+        val again = async { r.sync() }
+        runCurrent()
+        assertFalse("not asked twice", r.restorePrompt.value)
+        assertEquals(SyncResult.Ok, again.await())
+        assertEquals(mapOf("srv" to "server"), source.rows.toMap())
+    }
+
+    @Test fun server_data_is_looked_for_past_a_first_page_of_tombstones() = runTest {
+        source.rows["local"] = "mine"
+        backend.pages += page(rec("gone", null, "2026-12-01T00:00:00Z"), more = true, next = "c1")
+        backend.pages += page(rec("srv", "server", "2026-12-01T00:00:00Z"), more = false, next = "c2")
+        val r = repo()
+        val job = async { r.sync() }
+        runCurrent()
+        assertTrue(r.restorePrompt.value)
+        r.answerRestore(true)
+        assertEquals(SyncResult.Ok, job.await())
+        assertEquals(mapOf("srv" to "server"), source.rows.toMap())
+        assertEquals(listOf("pull:null", "pull:c1", "pull:c2"), backend.calls)
+    }
+}
+
+/** In-memory ProactiveStateStore with the real defaults. */
+class MemProactiveState : com.amit.emopal.domain.ports.ProactiveStateStore {
+    private var muted = 0L
+    private var asked = false
+    private var autoLaunch = true
+    private var delay = 10
+    private var persona = com.amit.emopal.domain.model.DrivePersona.COMPANION
+    private var language = com.amit.emopal.domain.model.ConversationLanguage.DEFAULT
+    private var cards = true
+    override fun mutedUntil() = muted
+    override fun setMutedUntil(until: Long) { muted = until }
+    override fun notificationAccessAsked() = asked
+    override fun setNotificationAccessAsked() { asked = true }
+    override fun autoLaunchEnabled() = autoLaunch
+    override fun setAutoLaunchEnabled(enabled: Boolean) { autoLaunch = enabled }
+    override fun autoLaunchDelaySeconds() = delay
+    override fun setAutoLaunchDelaySeconds(seconds: Int) { delay = seconds }
+    override fun persona() = persona
+    override fun setPersona(persona: com.amit.emopal.domain.model.DrivePersona) { this.persona = persona }
+    override fun conversationLanguage() = language
+    override fun setConversationLanguage(language: com.amit.emopal.domain.model.ConversationLanguage) { this.language = language }
+    override fun screenCardsEnabled() = cards
+    override fun setScreenCardsEnabled(enabled: Boolean) { cards = enabled }
 }

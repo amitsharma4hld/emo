@@ -4,6 +4,9 @@ import android.app.Activity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.amit.emopal.domain.account.AccountState
@@ -28,7 +31,11 @@ fun AccountGate(content: @Composable () -> Unit) {
             }
         }
         AccountState.Checking -> CheckingScreen()
-        AccountState.Suspended -> SuspendedScreen(onSignOut = vm::signOut)
+        AccountState.Suspended -> {
+            var confirm by remember { mutableStateOf(false) }
+            SuspendedScreen(onSignOut = { confirm = true })
+            if (confirm) SuspendedSignOutDialog(onSignOutAnyway = { confirm = false; vm.signOut() }, onCancel = { confirm = false })
+        }
         AccountState.SignedOut, AccountState.NotConfigured -> SignInScreen(
             configured = state != AccountState.NotConfigured,
             busy = busy,

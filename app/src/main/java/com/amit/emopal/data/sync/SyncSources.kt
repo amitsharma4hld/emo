@@ -54,7 +54,9 @@ sealed interface SourceApply {
 
 /**
  * One synced kind: its live rows as wire payloads, and how pulled records are written back.
- * Writes go straight to the DAOs (not the repositories), so applying a pull never pokes a new sync.
+ * Room writes go straight to the DAOs (not the repositories), so applying those never pokes a new sync.
+ * Settings are the exception: they're written through ProactiveStateStore / PersonaController (so live
+ * mirrors update), which pokes one more sync 30 s later; its diff finds nothing new to push.
  */
 interface SyncSource {
     val kind: String
@@ -66,6 +68,8 @@ interface SyncSource {
     suspend fun hasUserData(): Boolean
     /** Restore "Yes": drop every local row of this kind except those whose uuid is in [keep]. */
     suspend fun clear(keep: Set<String>)
+    /** Uuids of local rows still at their built-in defaults; on restore "No" the account's copy of these wins. */
+    suspend fun defaultRowUuids(): Set<String> = emptySet()
 }
 
 private fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
@@ -96,6 +100,9 @@ class PetSyncSource(private val dao: PetDao) : SyncSource {
     override suspend fun hasUserData() = dao.get(Pet.SINGLETON_ID)?.let { it.name != DEFAULT_NAME } ?: false
 
     override suspend fun clear(keep: Set<String>) = delete(key)
+
+    override suspend fun defaultRowUuids() =
+        if (dao.get(Pet.SINGLETON_ID)?.name == DEFAULT_NAME) setOf(StableIds.uuidFor(kind, key)) else emptySet()
 
     companion object {
         /** Same as PetRepositoryImpl's seed name. */
@@ -276,11 +283,14 @@ class RelationshipSyncSource(private val dao: JournalDao) : SyncSource {
     }
 
     /** daysTogether / firstMetAt tick on their own; only shared activity counts as the driver's data. */
-    override suspend fun hasUserData(): Boolean {
-        if (dao.achievements().isNotEmpty()) return true
-        val s = dao.stats() ?: return false
-        return s.conversations + s.pets + s.songsTogether + s.games + s.triviaRounds + s.drives + s.factsRemembered > 0
-    }
+    override suspend fun hasUserData(): Boolean =
+        dao.achievements().isNotEmpty() || dao.stats()?.let(::sharedActivity) == true
+
+    override suspend fun defaultRowUuids() =
+        if (dao.stats()?.let(::sharedActivity) == false) setOf(statsUuid) else emptySet()
+
+    private fun sharedActivity(s: CompanionStatsEntity) =
+        s.conversations + s.pets + s.songsTogether + s.games + s.triviaRounds + s.drives + s.factsRemembered > 0
 
     override suspend fun clear(keep: Set<String>) {
         dao.deleteStats()
@@ -311,6 +321,8 @@ interface SettingsAccess {
     fun write(key: String, value: JsonPrimitive): Boolean
     /** Back to the built-in default. */
     fun reset(key: String)
+    /** The built-in default of each key. */
+    fun defaults(): Map<String, JsonPrimitive>
 }
 
 class SettingSyncSource(private val settings: SettingsAccess) : SyncSource {
@@ -332,6 +344,11 @@ class SettingSyncSource(private val settings: SettingsAccess) : SyncSource {
     override suspend fun hasUserData() = false
 
     override suspend fun clear(keep: Set<String>) = KEYS.forEach { settings.reset(it) }
+
+    override suspend fun defaultRowUuids(): Set<String> {
+        val defaults = settings.defaults()
+        return settings.read().filter { (k, v) -> k in KEYS && defaults[k] == v }.keys.map { StableIds.uuidFor(kind, it) }.toSet()
+    }
 
     companion object {
         val KEYS = listOf("conversationLanguage", "persona", "autoLaunchEnabled", "autoLaunchDelaySeconds", "screenCardsEnabled")
@@ -379,14 +396,16 @@ class ProactiveSettingsAccess(
     }
 
     override fun reset(key: String) {
-        when (key) {
-            "conversationLanguage" -> write(key, JsonPrimitive(ConversationLanguage.DEFAULT.name))
-            "persona" -> write(key, JsonPrimitive(DrivePersona.COMPANION.name))
-            "autoLaunchEnabled" -> write(key, JsonPrimitive(true))
-            "autoLaunchDelaySeconds" -> write(key, JsonPrimitive(DEFAULT_AUTO_LAUNCH_DELAY_SECONDS))
-            "screenCardsEnabled" -> write(key, JsonPrimitive(true))
-        }
+        defaults()[key]?.let { write(key, it) }
     }
+
+    override fun defaults(): Map<String, JsonPrimitive> = mapOf(
+        "conversationLanguage" to JsonPrimitive(ConversationLanguage.DEFAULT.name),
+        "persona" to JsonPrimitive(DrivePersona.COMPANION.name),
+        "autoLaunchEnabled" to JsonPrimitive(true),
+        "autoLaunchDelaySeconds" to JsonPrimitive(DEFAULT_AUTO_LAUNCH_DELAY_SECONDS),
+        "screenCardsEnabled" to JsonPrimitive(true),
+    )
 
     private companion object {
         /** Same default as SharedPreferencesProactiveStateStore. */

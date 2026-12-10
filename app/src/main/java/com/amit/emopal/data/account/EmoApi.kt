@@ -7,13 +7,17 @@ import com.amit.emopal.data.sync.SyncBackend
 import com.amit.emopal.domain.ports.AuthSession
 import java.io.IOException
 import java.util.concurrent.TimeUnit
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.OkHttpClient
+import okhttp3.Response
 import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -65,7 +69,7 @@ class EmoApi(baseUrl: String, http: OkHttpClient, private val auth: AuthSession)
         var refreshed = false
         while (true) {
             val outcome = try {
-                withContext(Dispatchers.IO) { execute(method, url, body, token) }
+                execute(method, url, body, token)
             } catch (e: IOException) {
                 return ApiResult.Unavailable(e.javaClass.simpleName)
             }
@@ -92,7 +96,8 @@ class EmoApi(baseUrl: String, http: OkHttpClient, private val auth: AuthSession)
         }
     }
 
-    private fun execute(method: String, url: okhttp3.HttpUrl, body: String?, token: String): Pair<Int, String> {
+    /** Async OkHttp call: cancelling the coroutine cancels the HTTP call (so a timeout really bounds it). */
+    private suspend fun execute(method: String, url: okhttp3.HttpUrl, body: String?, token: String): Pair<Int, String> {
         val requestBody: RequestBody? = when {
             body != null -> body.toRequestBody(JSON_TYPE)
             method == "GET" || method == "DELETE" -> null
@@ -103,7 +108,22 @@ class EmoApi(baseUrl: String, http: OkHttpClient, private val auth: AuthSession)
             .header("Accept", "application/json")
             .method(method, requestBody)
             .build()
-        http.newCall(request).execute().use { r -> return r.code to (r.body?.string().orEmpty()) }
+        return suspendCancellableCoroutine { cont ->
+            val call = http.newCall(request)
+            cont.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) = cont.resumeWithException(e)
+                override fun onResponse(call: Call, response: Response) {
+                    val result = try {
+                        response.use { it.code to (it.body?.string().orEmpty()) }
+                    } catch (e: IOException) {
+                        cont.resumeWithException(e)
+                        return
+                    }
+                    cont.resume(result)
+                }
+            })
+        }
     }
 
     private fun errorCode(text: String): String? = try {

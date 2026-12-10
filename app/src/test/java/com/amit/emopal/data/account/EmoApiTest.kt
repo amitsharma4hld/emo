@@ -167,4 +167,12 @@ class EmoApiTest {
         api.syncPull("2026-12-10T10:00:00.000123+05:30")
         assertEquals("/v1/sync/pull?since=2026-12-10T10%3A00%3A00.000123%2B05%3A30", server.takeRequest().path)
     }
+
+    @Test fun a_cancelled_call_returns_promptly_instead_of_waiting_for_the_server() = runBlocking {
+        server.enqueue(MockResponse().setBody(meJson).setHeadersDelay(2, java.util.concurrent.TimeUnit.SECONDS))
+        val started = System.currentTimeMillis()
+        val r = kotlinx.coroutines.withTimeoutOrNull(300) { api.signIn() }
+        assertNull(r)
+        assertTrue("took ${System.currentTimeMillis() - started} ms", System.currentTimeMillis() - started < 1_500)
+    }
 }

@@ -189,6 +189,21 @@ class SyncSourcesTest {
         CabinMemberSyncSource(dao, FakeFaceFlags(), clock = { 1L }, deleteFile = {}).clear(setOf(keep))
         assertEquals(setOf(keep), dao.members.keys)
     }
+
+    @Test fun rows_still_at_their_defaults_are_reported() = runTest {
+        val petDao = FakePetDao().apply { pets[1] = PetEntity(1, "Emo") }
+        assertEquals(setOf(StableIds.uuidFor("pet", "1")), PetSyncSource(petDao).defaultRowUuids())
+        petDao.pets[1] = PetEntity(1, "Chotu")
+        assertTrue(PetSyncSource(petDao).defaultRowUuids().isEmpty())
+
+        val settings = FakeSettings()
+        assertEquals(setOf(StableIds.uuidFor("setting", "persona")), SettingSyncSource(settings).defaultRowUuids())
+
+        val journal = FakeJournalDao().apply { statsRow = CompanionStatsEntity(daysTogether = 3, firstMetAt = 1L) }
+        assertEquals(setOf(StableIds.uuidFor("relationship", "stats")), RelationshipSyncSource(journal).defaultRowUuids())
+        journal.statsRow = CompanionStatsEntity(conversations = 1)
+        assertTrue(RelationshipSyncSource(journal).defaultRowUuids().isEmpty())
+    }
 }
 
 class FakeSettings : SettingsAccess {
@@ -205,6 +220,7 @@ class FakeSettings : SettingsAccess {
         values[key] = value; return true
     }
     override fun reset(key: String) = Unit
+    override fun defaults(): Map<String, JsonPrimitive> = mapOf("persona" to JsonPrimitive("COMPANION"))
 }
 
 class FakeFaceFlags : FaceFlags {
