@@ -14,9 +14,8 @@ const STATEMENT_TIMEOUT_MS = 10_000;
 export function createPool(env: Env): Pool {
   const logger = new Logger('Database');
   const url = resolveDatabaseUrl(env);
-  const pooled = isPooledUrl(url);
-  if (pooled) {
-    logger.warn('Using a transaction-mode pooler URL (port 6543); use the session-mode URL (DATABASE_URL_UNPOOLED)');
+  if (isPooledUrl(url)) {
+    throw new Error('DATABASE_URL points at a transaction-mode pooler (port 6543); use the session-mode URL (port 5432)');
   }
   const pool = new Pool({
     ...connectionOptions(url, decodeCaCert(env.DATABASE_CA_CERT_B64)),
@@ -24,7 +23,7 @@ export function createPool(env: Env): Pool {
     connectionTimeoutMillis: 10_000,
     idleTimeoutMillis: 30_000,
     keepAlive: true,
-    ...(pooled ? {} : { statement_timeout: STATEMENT_TIMEOUT_MS }),
+    statement_timeout: STATEMENT_TIMEOUT_MS,
   });
   // A dropped idle client must not crash the process; the pool opens a new one on the next query.
   pool.on('error', (err) => logger.warn(`Idle database connection closed: ${err.message}`));

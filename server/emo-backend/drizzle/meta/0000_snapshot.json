@@ -1,15 +1,17 @@
 {
-  "id": "98458690-6abe-4297-938a-3d698d9020aa",
+  "id": "aac3a5bc-5d44-4f99-a510-e7835c302e92",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
   "tables": {},
   "enums": {},
-  "schemas": {},
-  "views": {},
+  "schemas": {
+    "emo": "emo"
+  },
   "sequences": {},
   "roles": {},
   "policies": {},
+  "views": {},
   "_meta": {
     "columns": {},
     "schemas": {},

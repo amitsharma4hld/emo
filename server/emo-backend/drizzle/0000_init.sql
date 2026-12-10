@@ -1,1 +1,1 @@
--- Schema `emo` is created by src/database/migrate.ts before migrations run.
+CREATE SCHEMA "emo";
