@@ -119,8 +119,9 @@ Oracle VM (shared with Purely, separate everything)
   14 days (backup half is Claude's call). The job's last success shows in the admin panel; a
   failure is logged loudly.
 - The VM reaches Supabase only through the connection pooler (IPv4); the direct host is IPv6-only.
-  Use the session-mode pooler for migrations and `pg_dump`, transaction mode for the API (no
-  prepared statements). Supabase is used as Postgres only (Drizzle over the pooled connection
+  Use the session-mode pooler (port 5432) for the API, migrations and `pg_dump`: a long-running
+  server with its own pool needs session features that transaction mode (6543) drops (amended
+  2026-12-10 while planning, matching Purely's `connection.ts`). Supabase is used as Postgres only (Drizzle over the pooled connection
   string); no Supabase Auth, no RLS-facing client in the app.
 - The Supabase personal access token the user gave is account-wide. It's used only by the person
   or tool creating the projects, never stored in the repo, memory files, or the server; the
