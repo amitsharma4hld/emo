@@ -1,4 +1,4 @@
-import { integer, pgSchema, text, timestamp } from 'drizzle-orm/pg-core';
+import { boolean, integer, jsonb, pgSchema, text, timestamp } from 'drizzle-orm/pg-core';
 
 /**
  * Every EMO table lives in the `emo` schema. Exported so drizzle-kit owns it: the initial migration
@@ -43,4 +43,45 @@ export const anonymiseQueue = emo.table('anonymise_queue', {
   requestedAt: timestamp('requested_at', { withTimezone: true }).notNull().defaultNow(),
   attempts: integer('attempts').notNull().default(0),
   lastError: text('last_error'),
+});
+
+export const planEnum = emo.enum('plan', ['FREE', 'PLUS', 'PRO', 'MAX']);
+export const subStateEnum = emo.enum('sub_state', ['ACTIVE', 'IN_GRACE_PERIOD', 'ON_HOLD', 'PAUSED', 'CANCELED', 'EXPIRED', 'REVOKED', 'PENDING']);
+
+/** One row per plan; `limits` is validated by planLimitsSchema on read. Seeded by the migration. */
+export const planLimits = emo.table('plan_limits', {
+  plan: planEnum('plan').primaryKey(),
+  limits: jsonb('limits').notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedBy: text('updated_by'),
+});
+
+/** Google Play subscriptions. A purchase token belongs to exactly one user. */
+export const subscriptions = emo.table('subscriptions', {
+  id: integer('id').primaryKey().generatedAlwaysAsIdentity(),
+  userId: text('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  productId: text('product_id').notNull(),
+  basePlanId: text('base_plan_id'),
+  purchaseToken: text('purchase_token').notNull().unique(),
+  state: subStateEnum('state').notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }),
+  autoRenewing: boolean('auto_renewing').notNull().default(false),
+  linkedAt: timestamp('linked_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** Admin-issued plan grants (comps, promotions). */
+export const planGrants = emo.table('plan_grants', {
+  id: integer('id').primaryKey().generatedAlwaysAsIdentity(),
+  userId: text('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  plan: planEnum('plan').notNull(),
+  startsAt: timestamp('starts_at', { withTimezone: true }).notNull().defaultNow(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }),
+  reason: text('reason'),
+  grantedBy: text('granted_by'),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
 });

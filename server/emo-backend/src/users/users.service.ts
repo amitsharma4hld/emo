@@ -7,7 +7,9 @@ import { Errors } from '../common/errors';
 import { BIGQUERY, FIREBASE_ADMIN } from '../common/tokens';
 import { DB, type Database } from '../database/database.module';
 import { anonymiseQueue, devices, users } from '../database/schema';
-import { effectivePlanFor, type PlanLimits, type PlanName, type PlanSource } from './plan-limits';
+import type { PlanName, PlanSource } from '../plans/effective-plan';
+import { EffectivePlanService } from '../plans/effective-plan.service';
+import type { PlanLimits } from '../plans/plan-limits.service';
 
 type UserRow = typeof users.$inferSelect;
 
@@ -43,6 +45,7 @@ export class UsersService {
     @Inject(DB) private readonly db: Database,
     @Inject(BIGQUERY) private readonly warehouse: UsageWarehouse,
     @Inject(FIREBASE_ADMIN) private readonly firebase: FirebaseAdmin,
+    private readonly plans: EffectivePlanService,
   ) {}
 
   /** Sign-in: creates the account on first call, refreshes last_seen_at after. The only route that creates a user. */
@@ -139,7 +142,7 @@ export class UsersService {
     if (row.bannedAt) throw Errors.forbidden('ACCOUNT_SUSPENDED', 'This account has been suspended.');
   }
 
-  private toMe(row: UserRow): MeResponse {
+  private async toMe(row: UserRow): Promise<MeResponse> {
     return {
       user: {
         uid: row.id,
@@ -151,7 +154,7 @@ export class UsersService {
         state: row.state,
         city: row.city,
       },
-      ...effectivePlanFor(row.id),
+      ...(await this.plans.forUser(row.id)),
       banned: false,
     };
   }

@@ -17,6 +17,7 @@ import {
 import { ENV, type Env, loadEnv } from './config/env';
 import { DatabaseModule } from './database/database.module';
 import { HealthController } from './health/health.controller';
+import { PlansModule } from './plans/plans.module';
 import { UsersModule } from './users/users.module';
 
 /** Replaceable providers. Tests pass fakes through createApp(overrides); later tasks bind real defaults below. */
@@ -61,7 +62,7 @@ export class AppModule {
     const env = loadEnv();
     return {
       module: AppModule,
-      imports: [ProvidersModule.register(env, overrides), DatabaseModule, UsersModule],
+      imports: [ProvidersModule.register(env, overrides), DatabaseModule, PlansModule, UsersModule],
       controllers: [HealthController],
       providers: [{ provide: APP_FILTER, useClass: ProblemDetailsFilter }],
     };

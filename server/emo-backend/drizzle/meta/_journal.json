@@ -22,6 +22,13 @@
       "when": 1796899689439,
       "tag": "0002_anonymise_queue",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796899813547,
+      "tag": "0003_plans_grants_subscriptions",
+      "breakpoints": true
     }
   ]
 }
