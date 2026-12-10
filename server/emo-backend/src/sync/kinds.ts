@@ -14,9 +14,34 @@ export const cabinMemberPayload = z
   })
   .strict();
 
-const genericPayload = z.record(z.string(), z.unknown()).refine((p) => Buffer.byteLength(JSON.stringify(p), 'utf8') <= MAX_PAYLOAD_BYTES, {
-  message: `payload must be at most ${MAX_PAYLOAD_BYTES} bytes`,
-});
+/** Keys that suggest face data. Checked at every depth of a non-cabin payload, so faces can't ride along in another kind. */
+const FACE_KEY = /embedding|thumbnail|face/i;
+
+function faceKeyPath(value: unknown, path: Array<string | number> = []): Array<string | number> | null {
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      const found = faceKeyPath(value[i], [...path, i]);
+      if (found) return found;
+    }
+  } else if (value !== null && typeof value === 'object') {
+    for (const [key, child] of Object.entries(value)) {
+      if (FACE_KEY.test(key)) return [...path, key];
+      const found = faceKeyPath(child, [...path, key]);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+const genericPayload = z
+  .record(z.string(), z.unknown())
+  .refine((p) => Buffer.byteLength(JSON.stringify(p), 'utf8') <= MAX_PAYLOAD_BYTES, {
+    message: `payload must be at most ${MAX_PAYLOAD_BYTES} bytes`,
+  })
+  .superRefine((p, ctx) => {
+    const path = faceKeyPath(p);
+    if (path) ctx.addIssue({ code: 'custom', path, message: 'face data (embedding, thumbnail, face*) is never synced' });
+  });
 
 /** Payload schema for a live (non-tombstone) record of this kind. */
 export function payloadSchemaFor(kind: SyncKind): z.ZodType<Record<string, unknown>> {

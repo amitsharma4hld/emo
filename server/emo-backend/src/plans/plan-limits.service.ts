@@ -6,13 +6,14 @@ import { planLimits } from '../database/schema';
 import type { PlanName } from './effective-plan';
 
 /** Unlimited is Int.MAX_VALUE (2147483647), never -1: the Android app clamps negatives to 0. */
+const count = z.number().int().nonnegative();
 export const planLimitsSchema = z.object({
-  dailyTurns: z.number(),
-  liveTurnsPerDay: z.number(),
-  monthlyBudgetInr: z.number(),
-  webAnswersPerDay: z.number(),
-  cabinMembers: z.number(),
-  savedPlaces: z.number(),
+  dailyTurns: count,
+  liveTurnsPerDay: count,
+  monthlyBudgetInr: z.number().nonnegative(),
+  webAnswersPerDay: count,
+  cabinMembers: count,
+  savedPlaces: count,
   fullMemory: z.boolean(),
   priority: z.boolean(),
   allTools: z.boolean(),

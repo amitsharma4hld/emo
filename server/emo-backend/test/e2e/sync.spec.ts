@@ -90,6 +90,39 @@ describe('/v1/sync', () => {
     expect((await pull('u1')).json().records).toEqual([]);
   });
 
+  it.each([
+    ['top-level embedding', { name: 'Asha', embedding: [0.1] }],
+    ['nested faceVector', { owner: { faceVector: [0.1] } }],
+    ['thumbnail inside an array', { photos: [{ caption: 'x', ThumbnailPath: '/a.jpg' }] }],
+    ['FACE in any case', { meta: { deep: { surfaceFACE: true } } }],
+  ])('rejects a non-cabin payload with a face-like key (%s): the whole push, writing nothing', async (_n, payload) => {
+    const res = await push('u1', [rec(), rec({ kind: 'person', payload })]);
+    expect(res.statusCode).toBe(400);
+    expect(res.json().code).toBe('VALIDATION_FAILED');
+    expect((await pull('u1')).json().records).toEqual([]);
+  });
+
+  it('accepts face-like words in values, only keys are checked', async () => {
+    expect((await push('u1', [rec({ kind: 'memory_fact', payload: { text: 'likes the embedding of thumbnails on a face' } })])).statusCode).toBe(200);
+  });
+
+  it('accepts a 2 MB push (above the 1 MB default body limit) and refuses one over 6 MB with 413', async () => {
+    const big = Array.from({ length: 280 }, () => rec({ payload: { blob: 'x'.repeat(7 * 1024) } }));
+    const body = JSON.stringify({ records: big });
+    expect(Buffer.byteLength(body)).toBeGreaterThan(2 * 1024 * 1024 - 100_000);
+    const res = await push('u1', big);
+    expect(res.statusCode).toBe(200);
+    expect(res.json().accepted).toHaveLength(280);
+    const huge = await app.inject({
+      method: 'POST',
+      url: '/v1/sync/push',
+      headers: { authorization: 'Bearer tok-u1', 'content-type': 'application/json' },
+      payload: JSON.stringify({ records: [], pad: 'x'.repeat(6 * 1024 * 1024 + 10) }),
+    });
+    expect(huge.statusCode).toBe(413);
+    expect(huge.json().code).toBe('PAYLOAD_TOO_LARGE');
+  });
+
   it('accepts a valid cabin_member and a tombstone with an empty payload', async () => {
     const m = rec({ kind: 'cabin_member', payload: { name: 'Asha', relationship: null, faceRegistered: false } });
     const t = rec({ kind: 'cabin_member', payload: {}, deleted: true });
