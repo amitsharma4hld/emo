@@ -1,6 +1,7 @@
 package com.amit.emopal.data.ai
 
 import android.util.Log
+import com.amit.emopal.data.media.CareLine
 import com.amit.emopal.data.media.FillerCopy
 import com.amit.emopal.domain.billing.LiveBudget
 import com.amit.emopal.domain.billing.PlanLimits
@@ -89,6 +90,8 @@ class HybridTurnRunner(
     /** Barge-in landed on this turn. */
     @Volatile private var cut = false
     @Volatile private var webAnswer = false
+    /** This turn is a safety warning from the app (exempt from caps). */
+    @Volatile private var urgentTurn = false
 
     /**
      * Commands the app already ran this turn, with their results. A persona that dies after a
@@ -141,6 +144,7 @@ class HybridTurnRunner(
         cut = false
         startedMedia = false
         webAnswer = false
+        urgentTurn = urgent
         synchronized(executed) { executed.clear() }
         val appNote = urgent || safetyLine != null || text.trimStart().startsWith("[")
         if (!appNote) {
@@ -252,8 +256,14 @@ class HybridTurnRunner(
             val outcome = if (asked.reply == null && !asked.capped && safetyLine != null) ChatOutcome(reply = safetyLine) else asked
             filler?.join()
             if (outcome.capped) {
-                // An app note is skipped at the cap; a driver's turn gets the capped clip.
-                if (category != null || safetyLine != null) capped(language)
+                // Same as the daily cap, but safety is never silenced: a note's own line is read,
+                // an urgent warning with none gets a fixed phrase on the phone voice, an ordinary
+                // app note is skipped, and a driver's turn gets the capped clip.
+                when {
+                    safetyLine != null -> safetyAtCap(safetyLine)
+                    urgentTurn -> speech.say(CareLine.forLanguage(language))
+                    category != null -> capped(language)
+                }
                 return@coroutineScope
             }
             outcome.apology?.let { speech.say(it) }
@@ -263,6 +273,12 @@ class HybridTurnRunner(
                 // Cut off while being read: as if never asked, for both models.
                 if (cut) chat.rollbackTo(checkpoint) else shareWithPersona(prompt, reply)
             }
+        } catch (e: AccountSuspendedException) {
+            // Nothing more is said: stop the filler before the driver hears it.
+            filler?.cancel()
+            clipSink.stopNow()
+            chat.rollbackTo(checkpoint)
+            throw e
         } catch (e: CancellationException) {
             chat.rollbackTo(checkpoint)
             throw e
@@ -281,6 +297,8 @@ class HybridTurnRunner(
             persona.get()
         } catch (e: CancellationException) {
             throw e
+        } catch (e: AccountSuspendedException) {
+            throw e
         } catch (e: Exception) {
             Log.w(TAG, "persona couldn't open, answering with flash-lite", e)
             null
@@ -294,6 +312,9 @@ class HybridTurnRunner(
                 // session and is billed with its next turn.
                 stats.live()
                 ledger.record(engine, emptyList(), webAnswer)
+                throw e
+            } catch (e: AccountSuspendedException) {
+                persona.drop(session)
                 throw e
             } catch (e: Exception) {
                 // LiveNetworkException: socket closed (1006/1011) or went quiet mid-turn.
@@ -404,6 +425,8 @@ class HybridTurnRunner(
                 reader.get()
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: AccountSuspendedException) {
+                throw e
             } catch (e: Exception) {
                 Log.w(TAG, "reader couldn't open", e)
                 break
@@ -419,6 +442,8 @@ class HybridTurnRunner(
                 Log.w(TAG, "reader said nothing, using the phone's voice")
                 break
             } catch (e: CancellationException) {
+                throw e
+            } catch (e: AccountSuspendedException) {
                 throw e
             } catch (e: Exception) {
                 Log.w(TAG, "reader failed (try $attempt of $READER_ATTEMPTS)", e)

@@ -256,7 +256,7 @@ class GeminiClient @Inject constructor(
                 if (e is LiveUpgradeRejectedException && backend is GeminiBackend.VertexProxy) {
                     // The upgrade refusal carries no body; the proxy's gate gives each status one meaning.
                     when (e.code) {
-                        403 -> { proxyAuth.onSuspended(); throw AccountSuspendedException() }
+                        403 -> { proxyAuth.onSuspectedSuspension(); throw AccountSuspendedException() }
                         429 -> throw MonthlyLimitException()
                         401 -> if (!refreshedOnce) {
                             // One retry with a refreshed token on the same model: it doesn't use up an attempt.
@@ -286,6 +286,14 @@ class GeminiClient @Inject constructor(
         val proxy = runCatching { backend }.getOrNull() as? GeminiBackend.VertexProxy ?: return false
         val bearer = runCatching { proxyBearer() }.getOrNull()
         if (bearer == null && !proxyAuth.allowKeyOnly) return false
+        val first = sendTelemetry(proxy, row, bearer)
+        if (first != 401) return first == 200
+        val fresh = runCatching { proxyAuth.bearer(forceRefresh = true) }.getOrNull() ?: return false
+        return sendTelemetry(proxy, row, fresh) == 200
+    }
+
+    /** One telemetry POST: the HTTP status, or null on any failure. */
+    private suspend fun sendTelemetry(proxy: GeminiBackend.VertexProxy, row: JsonObject, bearer: String?): Int? {
         val request = Request.Builder()
             .url(proxy.telemetryUrl())
             .header(proxy.authHeader, proxy.apiKey)
@@ -293,17 +301,17 @@ class GeminiClient @Inject constructor(
             .post(row.toString().toRequestBody(JSON_MEDIA_TYPE))
             .build()
         return runCatching {
-            suspendCancellableCoroutine { cont ->
+            suspendCancellableCoroutine<Int?> { cont ->
                 val call = http.newCall(request)
                 cont.invokeOnCancellation { call.cancel() }
                 call.enqueue(object : Callback {
-                    override fun onFailure(call: Call, e: IOException) { if (cont.isActive) cont.resume(false) }
+                    override fun onFailure(call: Call, e: IOException) { if (cont.isActive) cont.resume(null) }
                     override fun onResponse(call: Call, response: Response) {
-                        response.use { if (cont.isActive) cont.resume(it.isSuccessful) }
+                        response.use { if (cont.isActive) cont.resume(it.code) }
                     }
                 })
             }
-        }.getOrDefault(false)
+        }.getOrNull()
     }
 
     /**

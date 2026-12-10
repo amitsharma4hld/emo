@@ -23,11 +23,13 @@ class GeminiClientProxyAuthTest {
     ) : ProxyAuth {
         val asked = mutableListOf<Boolean>()
         var suspended = 0
+        var suspected = 0
         override suspend fun bearer(forceRefresh: Boolean): String? {
             asked += forceRefresh
             return if (forceRefresh) refreshed else token
         }
         override fun onSuspended() { suspended++ }
+        override suspend fun onSuspectedSuspension() { suspected++ }
     }
 
     private lateinit var server: MockWebServer
@@ -136,5 +138,50 @@ class GeminiClientProxyAuthTest {
         assertEquals("Bearer tok-1", headers["Authorization"])
         assertEquals("app-key", headers["x-emo-key"])
         assertFalse(c.liveHeaders(endpoint, false).containsKey("x-goog-api-key"))
+    }
+
+    @Test
+    fun `telemetry refreshes the token once on a 401 and retries`() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(401))
+        server.enqueue(MockResponse().setBody("{}"))
+        assertTrue(client(FakeAuth()).postTelemetry(kotlinx.serialization.json.JsonObject(emptyMap())))
+        assertEquals("Bearer tok-1", server.takeRequest().getHeader("Authorization"))
+        assertEquals("Bearer tok-2", server.takeRequest().getHeader("Authorization"))
+    }
+
+    @Test
+    fun `a Live upgrade refused with 403 asks the account to confirm, never reports suspension itself`() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(403))
+        val auth = FakeAuth()
+        try {
+            client(auth).openLive(setupFor = { _, _ -> kotlinx.serialization.json.JsonObject(emptyMap()) })
+            fail()
+        } catch (e: AccountSuspendedException) { /* expected */ }
+        assertEquals(1, auth.suspected)
+        assertEquals(0, auth.suspended)
+        assertEquals("Bearer tok-1", server.takeRequest().getHeader("Authorization"))
+    }
+
+    @Test
+    fun `a Live upgrade refused with 429 is a monthly limit`() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(429))
+        try {
+            client(FakeAuth()).openLive(setupFor = { _, _ -> kotlinx.serialization.json.JsonObject(emptyMap()) })
+            fail()
+        } catch (e: MonthlyLimitException) { /* expected */ }
+    }
+
+    @Test
+    fun `a Live upgrade refused with 401 refreshes the token and reconnects`() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(401))
+        server.enqueue(MockResponse().withWebSocketUpgrade(object : okhttp3.WebSocketListener() {
+            override fun onMessage(webSocket: okhttp3.WebSocket, text: String) {
+                webSocket.send("""{"setupComplete":{}}""")
+            }
+        }))
+        val connection = client(FakeAuth()).openLive(setupFor = { _, _ -> kotlinx.serialization.json.JsonObject(emptyMap()) })
+        connection.close()
+        assertEquals("Bearer tok-1", server.takeRequest().getHeader("Authorization"))
+        assertEquals("Bearer tok-2", server.takeRequest().getHeader("Authorization"))
     }
 }

@@ -392,6 +392,46 @@ class HybridSessionTest {
         } catch (e: AccountSuspendedException) { /* the engine ends the session */ }
         assertTrue(speech.said.isEmpty())
         assertTrue(reader.said.isEmpty())
+        assertTrue(sink.written.isEmpty())
+    }
+
+    @Test
+    fun `a suspended reader does not fall back to the phone voice`() = test {
+        reader.answer = { _, _ -> throw AccountSuspendedException() }
+        liteAnswer = { "Chalaata hoon." }
+        val r = runner(Plan.PLUS)
+        try {
+            r.run("Play a video of Kishore Kumar")
+            org.junit.Assert.fail("expected AccountSuspendedException")
+        } catch (e: AccountSuspendedException) { /* expected */ }
+        assertTrue(speech.said.isEmpty())
+    }
+
+    @Test
+    fun `at the monthly limit a note with a safety line says the line`() = test {
+        liteAnswer = { throw MonthlyLimitException() }
+        val r = runner(Plan.PLUS)
+        r.run("[The driver looks drowsy.]", safetyLine = "Please take a break soon.")
+        assertEquals(listOf("Please take a break soon."), reader.said)
+        assertTrue(sink.written.none { it.contentEquals(capPcm) })
+    }
+
+    @Test
+    fun `at the monthly limit an urgent note without a line says the fixed phrase on the phone voice`() = test {
+        liteAnswer = { throw MonthlyLimitException() }
+        val r = runner(Plan.FREE)
+        r.run("[The driver looks drowsy. Warn them now.]", urgent = true)
+        assertEquals(listOf("Dhyaan se chalana, main yahin hoon."), speech.said)
+        assertTrue(reader.said.isEmpty())
+    }
+
+    @Test
+    fun `at the monthly limit an ordinary app note is skipped`() = test {
+        liteAnswer = { throw MonthlyLimitException() }
+        val r = runner(Plan.PLUS)
+        r.run("[You've just entered Jaipur. Mention it if it fits.]")
+        assertTrue(speech.said.isEmpty())
+        assertTrue(sink.written.isEmpty())
     }
 
     @Test

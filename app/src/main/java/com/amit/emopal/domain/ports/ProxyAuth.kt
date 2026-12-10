@@ -8,6 +8,12 @@ interface ProxyAuth {
     /** The proxy answered 403 ACCOUNT_SUSPENDED: the account gate shows Suspended. */
     fun onSuspended()
 
+    /**
+     * A Live upgrade was refused with a bare 403 (no body to confirm it): ask the backend who we
+     * are, which marks the account Suspended only if the backend says so.
+     */
+    suspend fun onSuspectedSuspension()
+
     /** Debug bypass only: requests may go out with just the app key when there is no token. */
     val allowKeyOnly: Boolean
 }

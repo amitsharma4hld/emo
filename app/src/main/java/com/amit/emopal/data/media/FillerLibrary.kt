@@ -42,6 +42,15 @@ object FillerCopy {
     }
 }
 
+/** Said on the phone's voice when a safety warning has no model and no line of its own (monthly limit). */
+object CareLine {
+    fun forLanguage(language: DriverLanguage): String = when (language) {
+        DriverLanguage.ENGLISH -> "Please drive carefully, I'm right here."
+        DriverLanguage.HINGLISH -> "Dhyaan se chalana, main yahin hoon."
+        DriverLanguage.HINDI -> "ध्यान से चलाइए, मैं यहीं हूँ।"
+    }
+}
+
 /** Turns one line of text into EMO's spoken PCM. Opened per recording run, closed after it. */
 interface ClipRecorder : AutoCloseable {
     /** Raw PCM of [text] spoken, or null if nothing came back. */
