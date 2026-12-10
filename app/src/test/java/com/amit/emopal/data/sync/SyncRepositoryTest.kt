@@ -457,6 +457,7 @@ class SyncRepositoryTest {
         store.wipePendingFlag = true
         repo().finishPendingWipe()
         assertEquals(listOf(false), wipe.wipes)
+        assertEquals(1, auth.signedOut)
         assertTrue(source.rows.isEmpty())
 
         source.rows["b"] = "left behind"
@@ -497,6 +498,23 @@ class SyncRepositoryTest {
         assertEquals(SyncResult.Ok, job.await())
         assertEquals(mapOf("srv" to "server"), source.rows.toMap())
         assertEquals(listOf("pull:null", "pull:c1", "pull:c2"), backend.calls)
+    }
+
+    @Test fun a_page_that_says_more_without_a_new_cursor_fails_instead_of_looping() = runTest {
+        alreadySynced()
+        backend.pages += page(rec("b", "one", "2026-12-01T00:00:00Z"), more = true, next = null)
+        assertTrue(repo().sync() is SyncResult.Failed)
+        backend.calls.clear()
+        backend.pages += page(rec("b", "one", "2026-12-01T00:00:00Z"), more = true, next = "c0")
+        assertTrue(repo().sync() is SyncResult.Failed)
+        assertEquals(listOf("pull:c0"), backend.calls)
+    }
+
+    @Test fun the_restore_check_stops_paging_on_a_stuck_cursor() = runTest {
+        source.rows["local"] = "mine"
+        backend.pages += page(rec("gone", null, "2026-12-01T00:00:00Z"), more = true, next = null)
+        assertTrue(repo().sync() is SyncResult.Failed)
+        assertEquals(listOf("pull:null"), backend.calls)
     }
 }
 

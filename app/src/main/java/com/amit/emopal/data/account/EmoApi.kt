@@ -116,8 +116,9 @@ class EmoApi(baseUrl: String, http: OkHttpClient, private val auth: AuthSession)
                 override fun onResponse(call: Call, response: Response) {
                     val result = try {
                         response.use { it.code to (it.body?.string().orEmpty()) }
-                    } catch (e: IOException) {
-                        cont.resumeWithException(e)
+                    } catch (e: Exception) {
+                        // Anything thrown here must still resume the caller; it maps to Unavailable there.
+                        cont.resumeWithException(e as? IOException ?: IOException("bad response", e))
                         return
                     }
                     cont.resume(result)

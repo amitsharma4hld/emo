@@ -60,7 +60,7 @@ class PrefsSyncStore(private val prefs: SharedPreferences) : SyncStore {
             .apply()
     }
     override fun owner(): String? = prefs.getString(KEY_OWNER, null)
-    override fun setOwner(uid: String) { prefs.edit().putString(KEY_OWNER, uid).apply() }
+    override fun setOwner(uid: String) { prefs.edit().putString(KEY_OWNER, uid).commit() }
     override fun pending(): List<SyncRecord> = prefs.getString(KEY_PENDING, null)
         ?.let { runCatching { json.decodeFromString(LIST, it) }.getOrNull() }
         .orEmpty()
@@ -148,7 +148,7 @@ class SyncRepository(
     /** [allowPrompt] false (worker, sign-out): a first sync that needs the restore question does nothing. */
     suspend fun sync(allowPrompt: Boolean = true): SyncResult = mutex.withLock {
         if (store.wipePending()) {
-            wipeNow()
+            completeSignOut()
             return@withLock SyncResult.Aborted
         }
         if (accountState.value !is AccountState.Active) return@withLock SyncResult.NotActive
@@ -172,6 +172,7 @@ class SyncRepository(
         val deferred = store.pending().toMutableList()
         while (true) {
             val page = ok(backend.syncPull(since), uid) { return@withLock it }
+            if (stuck(page, since)) return@withLock SyncResult.Failed("server paging did not advance")
             applyAll(page.records, deferred)
             since = page.nextSince ?: since
             store.setPending(deferred)
@@ -205,7 +206,12 @@ class SyncRepository(
     private suspend fun firstSync(uid: String, allowPrompt: Boolean): SyncResult? {
         fun List<PullResult>.hasLive() = any { p -> p.records.any { !it.deleted } }
         val pages = mutableListOf(ok(backend.syncPull(null), uid) { return it })
-        while (!pages.hasLive() && pages.last().more) pages += ok(backend.syncPull(pages.last().nextSince), uid) { return it }
+        fun stuckAt(i: Int) = stuck(pages[i], if (i == 0) null else pages[i - 1].nextSince)
+        if (stuckAt(0)) return SyncResult.Failed("server paging did not advance")
+        while (!pages.hasLive() && pages.last().more) {
+            pages += ok(backend.syncPull(pages.last().nextSince), uid) { return it }
+            if (stuckAt(pages.lastIndex)) return SyncResult.Failed("server paging did not advance")
+        }
         if (!pages.hasLive()) return null
         val restore: Boolean? = when {
             !sources.any { it.hasUserData() } -> null
@@ -217,7 +223,10 @@ class SyncRepository(
             }
         }
         if (auth.uid.value != uid) return SyncResult.Aborted
-        while (pages.last().more) pages += ok(backend.syncPull(pages.last().nextSince), uid) { return it }
+        while (pages.last().more) {
+            pages += ok(backend.syncPull(pages.last().nextSince), uid) { return it }
+            if (stuckAt(pages.lastIndex)) return SyncResult.Failed("server paging did not advance")
+        }
 
         if (restore == false) {
             // Keep local, but this phone's defaults never overwrite the account's pet name, settings or stats.
@@ -243,6 +252,10 @@ class SyncRepository(
         retryDeferred(deferred)
         return null
     }
+
+    /** "more" without a cursor that moves past [sentSince] would page forever. */
+    private fun stuck(page: PullResult, sentSince: String?) =
+        page.more && (page.nextSince == null || page.nextSince == sentSince)
 
     private suspend fun ask(): RestoreChoice {
         val answer = CompletableDeferred<RestoreChoice>()
@@ -347,9 +360,15 @@ class SyncRepository(
         }
     }
 
-    /** At startup: completes a sign-out / delete wipe that was interrupted. */
+    /** At startup: completes a sign-out / delete (sign-out and wipe) that was interrupted. */
     suspend fun finishPendingWipe() = mutex.withLock {
-        if (store.wipePending()) wipeNow()
+        if (store.wipePending()) completeSignOut()
+    }
+
+    /** The user asked to sign out (or delete): never leave them signed in on a wiped phone. */
+    private suspend fun completeSignOut() {
+        auth.signOut()
+        wipeNow()
     }
 
     /** Clears everything, the pending flag included (it lives in the wiped sync prefs). */
