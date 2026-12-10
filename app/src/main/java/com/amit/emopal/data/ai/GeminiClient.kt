@@ -256,7 +256,12 @@ class GeminiClient @Inject constructor(
                 if (e is LiveUpgradeRejectedException && backend is GeminiBackend.VertexProxy) {
                     // The upgrade refusal carries no body; the proxy's gate gives each status one meaning.
                     when (e.code) {
-                        403 -> { proxyAuth.onSuspectedSuspension(); throw AccountSuspendedException() }
+                        // Suspended only if the account confirms it; otherwise an ordinary failure (fallback).
+                        403 -> if (proxyAuth.confirmSuspended()) throw AccountSuspendedException() else {
+                            Log.w(TAG, "$caller: Live upgrade got 403 but the account isn't suspended; falling back")
+                            lastError = e
+                            break // the proxy's gate refuses every model alike
+                        }
                         429 -> throw MonthlyLimitException()
                         401 -> if (!refreshedOnce) {
                             // One retry with a refreshed token on the same model: it doesn't use up an attempt.

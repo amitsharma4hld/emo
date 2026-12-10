@@ -24,12 +24,13 @@ class GeminiClientProxyAuthTest {
         val asked = mutableListOf<Boolean>()
         var suspended = 0
         var suspected = 0
+        var confirms = true
         override suspend fun bearer(forceRefresh: Boolean): String? {
             asked += forceRefresh
             return if (forceRefresh) refreshed else token
         }
         override fun onSuspended() { suspended++ }
-        override suspend fun onSuspectedSuspension() { suspected++ }
+        override suspend fun confirmSuspended(): Boolean { suspected++; return confirms }
     }
 
     private lateinit var server: MockWebServer
@@ -152,7 +153,7 @@ class GeminiClientProxyAuthTest {
     @Test
     fun `a Live upgrade refused with 403 asks the account to confirm, never reports suspension itself`() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(403))
-        val auth = FakeAuth()
+        val auth = FakeAuth().apply { confirms = true }
         try {
             client(auth).openLive(setupFor = { _, _ -> kotlinx.serialization.json.JsonObject(emptyMap()) })
             fail()
@@ -183,5 +184,17 @@ class GeminiClientProxyAuthTest {
         connection.close()
         assertEquals("Bearer tok-1", server.takeRequest().getHeader("Authorization"))
         assertEquals("Bearer tok-2", server.takeRequest().getHeader("Authorization"))
+    }
+
+    @Test
+    fun `a Live 403 the account does not confirm is an ordinary Live failure`() = runBlocking {
+        repeat(4) { server.enqueue(MockResponse().setResponseCode(403)) }
+        val auth = FakeAuth().apply { confirms = false }
+        try {
+            client(auth).openLive(setupFor = { _, _ -> kotlinx.serialization.json.JsonObject(emptyMap()) })
+            fail()
+        } catch (e: GeminiLiveUnavailableException) { /* the fallback path */ }
+        assertEquals(1, auth.suspected)
+        assertEquals(0, auth.suspended)
     }
 }

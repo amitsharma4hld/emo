@@ -10,9 +10,10 @@ interface ProxyAuth {
 
     /**
      * A Live upgrade was refused with a bare 403 (no body to confirm it): ask the backend who we
-     * are, which marks the account Suspended only if the backend says so.
+     * are (a forced refresh), which marks the account Suspended only if the backend says so.
+     * True when the account is now Suspended.
      */
-    suspend fun onSuspectedSuspension()
+    suspend fun confirmSuspended(): Boolean
 
     /** Debug bypass only: requests may go out with just the app key when there is no token. */
     val allowKeyOnly: Boolean

@@ -13,7 +13,10 @@ class AccountProxyAuth(
 
     override fun onSuspended() = accounts.reportSuspended()
 
-    override suspend fun onSuspectedSuspension() = accounts.refresh(force = true)
+    override suspend fun confirmSuspended(): Boolean {
+        accounts.refresh(force = true)
+        return accounts.state.value === AccountState.Suspended
+    }
 
     override val allowKeyOnly: Boolean get() = accounts.state.value === AccountState.DebugBypass
 }
