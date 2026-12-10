@@ -98,7 +98,12 @@ class AndroidSpeechOutput @Inject constructor(
         audioFocus.request()
         // The en-IN voice spells Devanagari out or skips it; Hindi text needs the Hindi voice.
         val locale = if (text.any { it in '\u0900'..'\u097F' }) HINDI else ENGLISH_INDIA
-        if (engine.voice?.locale?.language != locale.language) engine.language = locale
+        if (engine.voice?.locale?.language != locale.language || engine.voice?.isNetworkConnectionRequired == true) {
+            engine.language = locale
+            // Prefer a voice installed on the phone: a network voice offline stalls ~10 s before
+            // the engine falls back (on-device 2026-12-10), and this voice is the safety fallback.
+            offlineVoice(engine, locale)?.let { engine.voice = it }
+        }
         val utteranceId = "emopal-${System.nanoTime()}"
         suspendCancellableCoroutine<Unit> { cont ->
             waiting[utteranceId] = cont
@@ -106,6 +111,17 @@ class AndroidSpeechOutput @Inject constructor(
             engine.speak(text, mode, null, utteranceId)
         }
     }
+
+    private fun offlineVoice(engine: TextToSpeech, locale: Locale): android.speech.tts.Voice? =
+        runCatching {
+            engine.voices.orEmpty()
+                .filter { v ->
+                    v.locale.language == locale.language && !v.isNetworkConnectionRequired &&
+                        TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in v.features.orEmpty()
+                }
+                .sortedWith(compareByDescending<android.speech.tts.Voice> { it.locale.country == locale.country }.thenByDescending { it.quality })
+                .firstOrNull()
+        }.getOrNull()
 
     private companion object {
         val HINDI: Locale = Locale("hi", "IN")
