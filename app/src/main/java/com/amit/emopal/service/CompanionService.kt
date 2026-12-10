@@ -1,5 +1,7 @@
 package com.amit.emopal.service
 
+import com.amit.emopal.data.account.AccountRepository
+import kotlinx.coroutines.cancel
 import com.amit.emopal.domain.account.allowsCompanion
 import android.Manifest
 import android.app.Notification
@@ -53,13 +55,18 @@ class CompanionService : Service() {
     @Inject lateinit var cabin: CabinPerception
     @Inject lateinit var carConnectionState: CarConnectionState
     @Inject lateinit var proactiveState: ProactiveStateStore
-    @Inject lateinit var account: com.amit.emopal.data.account.AccountRepository
+    @Inject lateinit var account: AccountRepository
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var carConnectionWatchStarted = false
     private var accountWatchStarted = false
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
+    }
 
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -81,12 +88,6 @@ class CompanionService : Service() {
         return START_STICKY
     }
 
-    /**
-     * onStartCommand can fire many times over this service's life (every
-     * [com.amit.emopal.presentation.home.HomeViewModel.ensureListening] call), but this should
-     * only ever be subscribed once — guarded the same way [wakeWord]/[cabin] avoid double-starting
-     * elsewhere in this app.
-     */
     private fun watchAccount() {
         if (accountWatchStarted) return
         accountWatchStarted = true
@@ -101,6 +102,12 @@ class CompanionService : Service() {
         }
     }
 
+    /**
+     * onStartCommand can fire many times over this service's life (every
+     * [com.amit.emopal.presentation.home.HomeViewModel.ensureListening] call), but this should
+     * only ever be subscribed once — guarded the same way [wakeWord]/[cabin] avoid double-starting
+     * elsewhere in this app.
+     */
     private fun watchCarConnection() {
         if (carConnectionWatchStarted) return
         carConnectionWatchStarted = true

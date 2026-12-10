@@ -1,5 +1,8 @@
 package com.amit.emopal
 
+import com.amit.emopal.data.account.AccountRepository
+import com.amit.emopal.data.account.registerNetworkRegain
+import com.amit.emopal.presentation.account.AccountGate
 import android.Manifest
 import android.content.Intent
 import android.os.Build
@@ -35,7 +38,7 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
 
     @Inject lateinit var entitlements: Entitlements
-    @Inject lateinit var accountRepository: com.amit.emopal.data.account.AccountRepository
+    @Inject lateinit var accountRepository: AccountRepository
     private var unregisterNetwork: (() -> Unit)? = null
 
     /** Set from [onNewIntent] too, so a notification tap reaches a still-alive instance the same
@@ -59,7 +62,7 @@ class MainActivity : ComponentActivity() {
         com.amit.emopal.data.vehicle.DebugDriveOverride.set(intent.getStringExtra(EXTRA_DRIVE))
         setContent {
             EmoPalTheme {
-                com.amit.emopal.presentation.account.AccountGate {
+                AccountGate {
                     // There's no more "tap to enter Drive Mode" gate to hang a permission request off
                     // of — the wake word, the cabin camera, and driving-aware behaviour are all live
                     // the moment this screen opens, so all four get asked for here, once, up front.
@@ -123,7 +126,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        unregisterNetwork = com.amit.emopal.data.account.registerNetworkRegain(this) {
+        unregisterNetwork = registerNetworkRegain(this) {
             lifecycleScope.launch { accountRepository.refresh() }
         }
     }

@@ -38,8 +38,9 @@ class AccountStateTest {
         assertEquals(AccountState.Suspended, nextState("u1", cached(at = 0), ApiResult.Suspended, 1 * hour))
     }
 
-    @Test fun notFoundIsChecking() {
-        assertEquals(AccountState.Checking, nextState("u1", cached(at = 0), ApiResult.NotFound, 1 * hour))
+    @Test fun notFoundKeepsUsableCacheElseChecking() {
+        assertEquals(AccountState.Active(me(), offline = true), nextState("u1", cached(at = 0), ApiResult.NotFound, 1 * hour))
+        assertEquals(AccountState.Checking, nextState("u1", null, ApiResult.NotFound, 1 * hour))
     }
 
     @Test fun notAskedYetUsesFreshCache() {

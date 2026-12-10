@@ -88,6 +88,9 @@ class AccountRepository(
     private val lock = Mutex()
     private var retryJob: Job? = null
     private var bypass = false
+    private val setLock = Any()
+    private var lastRefreshUid: String? = null
+    private var lastRefreshAt = 0L
 
     init {
         scope.launch {
@@ -95,7 +98,8 @@ class AccountRepository(
             auth.uid.collect { uid ->
                 if (!first) set(startFor(uid))
                 first = false
-                if (uid != null) refresh()
+                // Separate job: a slow backend call must not stop later uid changes (sign-out) being seen.
+                if (uid != null) scope.launch { refresh() }
             }
         }
     }
@@ -111,12 +115,18 @@ class AccountRepository(
     }
 
     /** Asks the backend who we are and updates [state]; safe to call any time. */
-    suspend fun refresh() = lock.withLock {
+    suspend fun refresh(force: Boolean = false) = lock.withLock {
         val uid = auth.uid.value ?: return@withLock set(startFor(null))
         if (!auth.configured || bypass) return@withLock
+        // Cold start fires this from several places at once; one answer per 10 s is enough.
+        if (!force && uid == lastRefreshUid && clock() - lastRefreshAt < DEDUPE_MS) return@withLock
         var result = backend.signIn()
         if (result is ApiResult.NotFound) result = backend.signIn() // POST creates the user
+        // Signed out (or switched account) while the call was in flight: the answer is stale.
+        if (auth.uid.value != uid) return@withLock
         val now = clock()
+        lastRefreshUid = uid
+        lastRefreshAt = now
         when (result) {
             is ApiResult.Ok -> {
                 store.saveCached(CachedMe(uid, result.value, now))
@@ -149,7 +159,7 @@ class AccountRepository(
         set(AccountState.DebugBypass)
     }
 
-    private fun set(next: AccountState) {
+    private fun set(next: AccountState): Unit = synchronized(setLock) {
         _state.value = next
         if (next !is AccountState.Checking) {
             retryJob?.cancel()
@@ -159,7 +169,7 @@ class AccountRepository(
                 var wait = RETRY_START_MS
                 while (true) {
                     delay(wait)
-                    refresh()
+                    refresh(force = true)
                     wait = (wait * 2).coerceAtMost(RETRY_MAX_MS)
                 }
             }
@@ -169,5 +179,6 @@ class AccountRepository(
     companion object {
         const val RETRY_START_MS = 5_000L
         const val RETRY_MAX_MS = 60_000L
+        const val DEDUPE_MS = 10_000L
     }
 }

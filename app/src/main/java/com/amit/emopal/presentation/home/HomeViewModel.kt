@@ -1,5 +1,6 @@
 package com.amit.emopal.presentation.home
 
+import com.amit.emopal.data.account.AccountRepository
 import com.amit.emopal.domain.account.allowsCompanion
 import android.Manifest
 import android.app.ActivityManager
@@ -131,7 +132,7 @@ class HomeViewModel @Inject constructor(
     private val navigation: com.amit.emopal.domain.ports.NavigationLauncher,
     private val driverLanguage: com.amit.emopal.domain.service.DriverLanguageTracker,
     @ApplicationContext private val context: Context,
-    private val account: com.amit.emopal.data.account.AccountRepository,
+    private val account: AccountRepository,
     liveMetrics: com.amit.emopal.data.ai.LiveMetricsRecorder,
     entitlements: com.amit.emopal.domain.ports.Entitlements,
     private val planLimits: com.amit.emopal.domain.billing.PlanLimitsSource,
@@ -224,6 +225,7 @@ class HomeViewModel @Inject constructor(
 
     init {
         ensureListening()
+        watchAccountAccess()
         watchWakeWord()
         watchCabinSnapshots()
         watchCabinMemberRecognition()
@@ -250,6 +252,36 @@ class HomeViewModel @Inject constructor(
      *  [MonitorDriverAttentionUseCase]'s doc for why it exposes the full result, not just alerts. */
     private fun attentionResults() = monitorAttention(cabin.observe(), vehicle.observe())
 
+    private val companionAllowed: Boolean get() = account.state.value.allowsCompanion
+
+    /** Revoked access (suspended, signed out, re-checking) ends everything; regaining it restarts listening. */
+    private fun watchAccountAccess() {
+        viewModelScope.launch {
+            account.state.map { it.allowsCompanion }.distinctUntilChanged().collect { allowed ->
+                if (allowed) ensureListening() else revokeCompanion()
+            }
+        }
+    }
+
+    private fun revokeCompanion() {
+        val closing = session
+        session = null
+        openingSession = false
+        wakeWordStarted = false
+        occupantScanStarted = false
+        cabinActivity = CabinActivity.IDLE
+        if (gameController.isPlaying()) gameController.end()
+        viewModelScope.launch {
+            runCatching { closing?.close() }
+            transient.value = transient.value.copy(
+                listening = false, transcript = null, conversationStatus = null, screenCard = null
+            )
+            wakeWord.stop()
+            cabin.stop()
+        }
+        CompanionService.stop(context)
+    }
+
     /**
      * Starting the mic foreground-service type before the runtime permission prompt has actually
      * been answered is a hard crash, not a soft no-op — this runs on ViewModel creation (first
@@ -258,7 +290,7 @@ class HomeViewModel @Inject constructor(
      */
     fun ensureListening() {
         // Signed-out / suspended / still-checking accounts get no companion service, mic or camera.
-        if (!account.state.value.allowsCompanion) return
+        if (!companionAllowed) return
         // Foreground with camera+microphone types, so both keep working past the Activity's own
         // lifecycle (screen off, another app briefly on top) without Android reclaiming the mic.
         CompanionService.start(context)
@@ -784,7 +816,7 @@ class HomeViewModel @Inject constructor(
                     watching && cabinActivity != CabinActivity.WATCHING -> {
                         val wasIdle = cabinActivity == CabinActivity.IDLE
                         cabinActivity = CabinActivity.WATCHING
-                        if (wasIdle) cabin.start()
+                        if (wasIdle && companionAllowed) cabin.start()
                     }
                     !watching && cabinActivity == CabinActivity.WATCHING -> {
                         cabinActivity = CabinActivity.IDLE
@@ -945,7 +977,7 @@ class HomeViewModel @Inject constructor(
      * [openerSafetyLine]: the opener is a safety note, said as this fixed line when no model may.
      */
     private fun startTalking(opener: String? = null, openerIsSpeech: Boolean = false, openerSafetyLine: String? = null) {
-        if (session != null || openingSession) return
+        if (session != null || openingSession || !companionAllowed) return
         openingSession = true
         viewModelScope.launch {
             try {
@@ -954,6 +986,12 @@ class HomeViewModel @Inject constructor(
                 wakeWord.stop()
                 val driving = vehicle.observe().first()
                 val live = openSession(driving, occupantCount.value)
+                if (!companionAllowed) {
+                    // Access was revoked while the session was opening.
+                    openingSession = false
+                    runCatching { live.close() }
+                    return@launch
+                }
                 session = live
                 emoBrain.onSessionStarted()
                 relationship.record(RelationshipTracker.Milestone.Conversation)
@@ -987,7 +1025,7 @@ class HomeViewModel @Inject constructor(
                     conversationStatus = null,
                     message = "Couldn't connect — try again."
                 )
-                wakeWord.start()
+                if (companionAllowed) wakeWord.start()
             }
         }
     }
@@ -1115,7 +1153,7 @@ class HomeViewModel @Inject constructor(
                 conversationStatus = null,
                 message = message
             )
-            wakeWord.start()
+            if (companionAllowed) wakeWord.start()
         }
     }
 

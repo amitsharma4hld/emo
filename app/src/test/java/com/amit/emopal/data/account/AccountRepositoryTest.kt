@@ -82,6 +82,7 @@ class AccountRepositoryTest {
         assertEquals(AccountState.Suspended, second.state.value)
 
         backend.answers.clear(); backend.answers.add(ApiResult.Ok(me()))
+        advanceTimeBy(10_001)
         second.refresh()
         assertEquals(AccountState.Active(me(), offline = false), second.state.value)
         assertEquals(null, store.suspendedUid)
@@ -151,5 +152,39 @@ class AccountRepositoryTest {
         runCurrent()
         r.signOut(); runCurrent()
         assertEquals(AccountState.SignedOut, r.state.value)
+    }
+
+    @Test fun staleRefreshResultAfterSignOutIsDropped() = runTest(StandardTestDispatcher()) {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val backend = object : AccountBackend {
+            override suspend fun signIn(): ApiResult<Me> { gate.await(); return ApiResult.Suspended }
+        }
+        val store = MemoryStore()
+        val auth = FakeAuth()
+        val r = repo(auth, backend, store)
+        runCurrent()
+        auth.signOut(); runCurrent()
+        assertEquals(AccountState.SignedOut, r.state.value)
+        gate.complete(Unit); runCurrent()
+        assertEquals(AccountState.SignedOut, r.state.value)
+        assertEquals(null, store.suspendedUid)
+    }
+
+    @Test fun refreshesWithinTenSecondsAreDeduped() = runTest(StandardTestDispatcher()) {
+        val backend = FakeBackend(ArrayDeque(listOf(ApiResult.Ok(me()))))
+        val r = repo(FakeAuth(), backend, MemoryStore())
+        runCurrent()
+        r.refresh(); r.refresh()
+        assertEquals(1, backend.calls)
+        advanceTimeBy(10_001)
+        r.refresh()
+        assertEquals(2, backend.calls)
+    }
+
+    @Test fun notFoundWithCacheStaysActiveOffline() = runTest(StandardTestDispatcher()) {
+        val store = MemoryStore().also { it.cached = CachedMe("u1", me(), 0) }
+        val r = repo(FakeAuth(), FakeBackend(ArrayDeque(listOf(ApiResult.NotFound))), store)
+        runCurrent()
+        assertEquals(AccountState.Active(me(), offline = true), r.state.value)
     }
 }
