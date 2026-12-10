@@ -68,6 +68,11 @@ export class UsersService {
     return this.toMe(row);
   }
 
+  /** The caller's current account state; same 404/403 rules as every /v1/me route. */
+  async me(uid: string): Promise<MeResponse> {
+    return this.toMe(await this.requireActive(uid));
+  }
+
   async profile(uid: string, patch: ProfilePatch): Promise<MeResponse> {
     await this.requireActive(uid);
     const set: Partial<typeof users.$inferInsert> = {};

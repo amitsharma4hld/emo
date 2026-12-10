@@ -17,25 +17,28 @@ import {
 import { ENV, type Env, loadEnv } from './config/env';
 import { DatabaseModule } from './database/database.module';
 import { HealthController } from './health/health.controller';
+import { PlayModule } from './play/play.module';
+import { GooglePlayClient, type PlayClient } from './play/play-client';
+import { GoogleRtdnVerifier, type RtdnVerifier } from './play/rtdn-verifier';
 import { PlansModule } from './plans/plans.module';
 import { UsersModule } from './users/users.module';
 
 /** Replaceable providers. Tests pass fakes through createApp(overrides); later tasks bind real defaults below. */
 export interface Providers {
   [FIREBASE_VERIFIER]: FirebaseVerifier;
-  [PLAY_CLIENT]: unknown;
-  [RTDN_VERIFIER]: unknown;
+  [PLAY_CLIENT]: PlayClient;
+  [RTDN_VERIFIER]: RtdnVerifier;
   [BIGQUERY]: UsageWarehouse;
   [FIREBASE_ADMIN]: FirebaseAdmin;
   [CLOCK]: Clock;
 }
 
-/** Real defaults; the external-service tokens get their implementations in later tasks (null until then). */
+/** Real defaults. Each implementation loads its Google library and credentials on first use, never at boot. */
 function defaultProviders(env: Env): Providers {
   return {
     [FIREBASE_VERIFIER]: new FirebaseAdminVerifier(env),
-    [PLAY_CLIENT]: null,
-    [RTDN_VERIFIER]: null,
+    [PLAY_CLIENT]: new GooglePlayClient(env),
+    [RTDN_VERIFIER]: new GoogleRtdnVerifier(env),
     [BIGQUERY]: new BigQueryUsageWarehouse(env),
     [FIREBASE_ADMIN]: new FirebaseAdminClient(env),
     [CLOCK]: systemClock,
@@ -62,7 +65,7 @@ export class AppModule {
     const env = loadEnv();
     return {
       module: AppModule,
-      imports: [ProvidersModule.register(env, overrides), DatabaseModule, PlansModule, UsersModule],
+      imports: [ProvidersModule.register(env, overrides), DatabaseModule, PlansModule, UsersModule, PlayModule],
       controllers: [HealthController],
       providers: [{ provide: APP_FILTER, useClass: ProblemDetailsFilter }],
     };
