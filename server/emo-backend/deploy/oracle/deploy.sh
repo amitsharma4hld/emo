@@ -10,6 +10,26 @@ ENVNAME="${1:?usage: deploy.sh dev|prod <image-tag>}"
 TAG="${2:?usage: deploy.sh dev|prod <image-tag>}"
 case "$ENVNAME" in dev|prod) ;; *) echo "unknown environment $ENVNAME"; exit 1 ;; esac
 
+# Prod must not share dev's Firebase project or BigQuery table: deleting or banning a dev test user, or dev's
+# usage rollup, would act on real customers. The non-secret settings live in deploy/env/ (CI ships them to
+# /opt/emo/env/). Checked before any docker command.
+if [ "$ENVNAME" = "prod" ]; then
+  ENV_DIR=""
+  for d in env ../env; do [ -f "$d/prod.env" ] && [ -f "$d/dev.env" ] && { ENV_DIR="$d"; break; }; done
+  [ -n "$ENV_DIR" ] || { echo "!! refusing prod: deploy/env/dev.env and prod.env not found next to deploy.sh (env/ or ../env/)"; exit 1; }
+  envval() { sed -n "s/^$2=//p" "$ENV_DIR/$1.env" | tail -n 1 | tr -d '"'"'"' \r'; }
+  if [ "$(envval prod FIREBASE_PROJECT_ID)" = "$(envval dev FIREBASE_PROJECT_ID)" ]; then
+    echo "!! refusing prod: prod and dev share FIREBASE_PROJECT_ID ($(envval prod FIREBASE_PROJECT_ID)). Give prod its own Firebase project first (see README)."
+    exit 1
+  fi
+  BQ_PROD="$(envval prod BQ_PROJECT).$(envval prod BQ_DATASET).$(envval prod BQ_TABLE)"
+  BQ_DEV="$(envval dev BQ_PROJECT).$(envval dev BQ_DATASET).$(envval dev BQ_TABLE)"
+  if [ "$BQ_PROD" = "$BQ_DEV" ]; then
+    echo "!! refusing prod: prod and dev share the BigQuery table ${BQ_PROD}. Give prod its own table first (see README)."
+    exit 1
+  fi
+fi
+
 SERVICE="emo-api-${ENVNAME}"
 VAR="EMO_$(echo "$ENVNAME" | tr a-z A-Z)_TAG"
 PROFILE_ARGS=()

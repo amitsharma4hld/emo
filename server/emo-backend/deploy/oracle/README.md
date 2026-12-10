@@ -7,7 +7,8 @@ containers, network and database are never touched by `deploy.sh`.
 ## First-time setup
 
 1. `sudo mkdir -p /opt/emo/secrets && sudo chown -R $USER /opt/emo`
-2. Copy this directory to `/opt/emo` (CI does this with rsync on every deploy).
+2. Copy this directory to `/opt/emo`, and `deploy/env/` to `/opt/emo/env/` (CI does both with rsync on
+   every deploy).
 3. Create `/opt/emo/secrets/dev.env` (and `prod.env` later) from `server.env.example`, `chmod 600`.
    Secret names: `DATABASE_URL`, `DATABASE_URL_UNPOOLED`, `DATABASE_CA_CERT_B64`, `GOOGLE_SERVICE_ACCOUNT_B64`,
    `INTERNAL_SECRET`, `RTDN_AUDIENCE`, `RTDN_SERVICE_ACCOUNT_EMAIL`, `SUPER_ADMIN_EMAIL`.
@@ -30,12 +31,23 @@ Run late at night. `setup-network.sh` prints these; it applies none of them.
 1. In `/opt/purely/compose.yml`: `caddy.networks: [internal, emo_edge]` and top-level
    `networks: { emo_edge: { external: true, name: emo_edge } }`.
 2. `cp /opt/emo/emo.caddy /opt/purely/sites/emo.caddy`
-3. `docker compose -f /opt/purely/compose.yml up -d --no-deps caddy`
+3. Validate before touching the running Caddy (on failure remove `sites/emo.caddy` and stop):
+   `docker compose -f /opt/purely/compose.yml run --rm --no-deps caddy caddy validate --config /etc/caddy/Caddyfile`
+4. `docker compose -f /opt/purely/compose.yml up -d --no-deps caddy`
 
 `emo.caddy` does not import Purely's `api_defaults` (1 MB body cap); it allows 6 MB for
-`POST /v1/sync/push`. The prod block stays commented until a domain exists.
+`POST /v1/sync/push`. The prod block stays commented until a domain exists. Its access log drops any
+`X-Internal-Secret` header; the proxy sends the internal secret as `Authorization: Bearer`, which Caddy
+redacts by default.
 
 ## Deploying
+
+**Before the first prod deploy, give prod its own Firebase project and its own BigQuery table** in
+`deploy/env/prod.env` (`FIREBASE_PROJECT_ID`, `BQ_PROJECT`/`BQ_DATASET`/`BQ_TABLE`). Today both environments
+point at the same ones, so a dev account deletion or ban, or dev's usage rollup, would act on real customers.
+`deploy.sh prod` refuses to run (before any docker command) while `prod.env` and `dev.env` share the Firebase
+project or the BigQuery table. CI copies `deploy/env/` to `/opt/emo/env/` for this check; when deploying by
+hand, copy it there too.
 
 `./deploy.sh <dev|prod> <tag>`: records the tag in `/opt/emo/.env`, pulls, runs
 `node dist/database/migrate.js` in a one-off container, starts only `emo-api-<env>`, waits up to

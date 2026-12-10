@@ -13,7 +13,7 @@ echo "Rendered emo.caddy for ${HOST}"
 
 cat <<MSG
 
-Next, by hand (Purely is not touched until step 3):
+Next, by hand (Purely is not touched until step 4):
 
 1. Edit /opt/purely/compose.yml:
      services:
@@ -27,6 +27,10 @@ Next, by hand (Purely is not touched until step 3):
 2. Copy the site block:
      cp $(pwd)/emo.caddy /opt/purely/sites/emo.caddy
 
-3. Recreate ONLY Purely's Caddy. This is a 5-10 s Purely blip: run it late at night.
+3. Validate Purely's Caddyfile with the new site before touching the running Caddy. If this fails,
+   remove /opt/purely/sites/emo.caddy and stop here.
+     docker compose -f /opt/purely/compose.yml run --rm --no-deps caddy caddy validate --config /etc/caddy/Caddyfile
+
+4. Recreate ONLY Purely's Caddy. This is a 5-10 s Purely blip: run it late at night.
      docker compose -f /opt/purely/compose.yml up -d --no-deps caddy
 MSG

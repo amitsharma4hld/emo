@@ -96,6 +96,8 @@ jobs:
           SSH="ssh -i $HOME/.ssh/deploy_key -o StrictHostKeyChecking=yes"
           # Ship compose/scripts; server secrets, .env, backups and the rendered emo.caddy stay.
           rsync -az --delete -e "$SSH" \
-            --exclude secrets/ --exclude .env --exclude backups/ --exclude emo.caddy \
+            --exclude secrets/ --exclude .env --exclude backups/ --exclude emo.caddy --exclude env/ \
             server/emo-backend/deploy/oracle/ "$SSH_USER@$SSH_HOST:/opt/emo/"
+          # The non-secret per-env settings: deploy.sh refuses prod while they share dev's Firebase/BigQuery.
+          rsync -az --delete -e "$SSH" server/emo-backend/deploy/env/ "$SSH_USER@$SSH_HOST:/opt/emo/env/"
           $SSH "$SSH_USER@$SSH_HOST" "/opt/emo/deploy.sh dev $GITHUB_SHA"
