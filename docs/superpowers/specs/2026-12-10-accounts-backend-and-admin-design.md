@@ -223,6 +223,8 @@ Oracle VM (shared with Purely, separate everything)
   writes locally first (Room stays the source for the UI), then pushes changes in batches
   (`POST /v1/sync/push`) when online; `GET /v1/sync/pull?since=` on sign-in and session start.
   Conflicts: last write wins per row. Claude's call: one owner per account, conflicts are rare.
+  Local edits are stamped when the phone syncs, not when they are made, so "newer wins" is
+  sync-time order; on "keep this phone's data" the phone's overlapping non-default rows win.
 - Room entities get the UUID, `updatedAt`, `deleted` and `syncState` columns (a migration).
 - After sign-in on a new phone with cabin members whose `faceRegistered` is true, EMO says who
   needs re-registering in one line, and the Cabin members screen shows them with a "Register face"

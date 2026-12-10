@@ -16,6 +16,7 @@ class LocalDataWiperTest {
     private val prefs = mutableMapOf<String, FakePrefs>()
     private var dbCleared = 0
     private var resets = 0
+    private var files: List<File> = emptyList()
 
     private fun wiper(): Pair<LocalDataWiper, List<File>> {
         val all = listOf(
@@ -27,11 +28,15 @@ class LocalDataWiperTest {
         val dirs = listOf("cabin_members", "face_crops", "enroll_tmp").map { name ->
             tmp.newFolder(name).also { File(it, "x.jpg").writeText("face") }
         }
+        files = listOf("metrics/live_turns.csv", "usage/live_sessions.jsonl").map { path ->
+            File(tmp.root, path).also { it.parentFile!!.mkdirs(); it.writeText("row") }
+        }
         val w = LocalDataWiper(
             clearDatabase = { dbCleared++ },
             prefs = { name -> prefs.getOrPut(name) { FakePrefs() } },
             faceDirs = dirs,
             resets = listOf({ resets++ }),
+            files = files,
         )
         return w to dirs
     }
@@ -55,6 +60,18 @@ class LocalDataWiperTest {
         assertEquals("v", prefs["turn_ledger"]!!.getString("k", null))
         assertEquals("v", prefs["plan_limits"]!!.getString("k", null))
         dirs.forEach { assertFalse("${it.name} deleted", it.exists()) }
+        // Debug transcripts in the turn metrics and the per-session usage log go too.
+        files.forEach { assertFalse("${it.path} deleted", it.exists()) }
+    }
+
+    @Test fun the_wiper_is_given_the_real_metrics_and_usage_paths() {
+        val external = File("/ext/files")
+        val internal = File("/data/files")
+        assertEquals(
+            listOf(File(external, "metrics/live_turns.csv"), File(internal, "usage/live_sessions.jsonl")),
+            LocalDataWiper.personalFiles(externalFiles = external, filesDir = internal),
+        )
+        assertEquals(listOf(File(internal, "usage/live_sessions.jsonl")), LocalDataWiper.personalFiles(null, internal))
     }
 
     @Test fun account_switch_wipe_keeps_the_new_accounts_own_prefs() = runTest {
