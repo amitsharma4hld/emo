@@ -2,6 +2,7 @@ package com.amit.emopal.data.account
 
 import com.amit.emopal.domain.account.ApiResult
 import com.amit.emopal.domain.account.Me
+import com.amit.emopal.domain.account.SyncRecord
 import com.amit.emopal.domain.ports.AuthSession
 import java.io.IOException
 import java.util.concurrent.TimeUnit

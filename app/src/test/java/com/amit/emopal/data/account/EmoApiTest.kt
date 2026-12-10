@@ -3,6 +3,7 @@ package com.amit.emopal.data.account
 import android.app.Activity
 import com.amit.emopal.domain.account.ApiResult
 import com.amit.emopal.domain.account.Me
+import com.amit.emopal.domain.account.SyncRecord
 import com.amit.emopal.domain.account.MeUser
 import com.amit.emopal.domain.ports.AuthSession
 import com.amit.emopal.domain.ports.SignInResult

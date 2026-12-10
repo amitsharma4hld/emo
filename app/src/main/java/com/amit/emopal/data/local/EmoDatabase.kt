@@ -7,11 +7,11 @@ import androidx.room.RoomDatabase
     entities = [
         PetEntity::class, PersonEntity::class, MemoryFactEntity::class, TrackHistoryEntity::class,
         CarEntity::class, CompanionStatsEntity::class, AchievementEntity::class, PlaceEntity::class,
-        CabinMemberEntity::class, CabinMemberEmbeddingEntity::class
+        CabinMemberEntity::class, CabinMemberEmbeddingEntity::class, SyncStateEntity::class
     ],
     // v8: cabin_member + cabin_member_embedding, for opt-in face recognition — see
-    // CabinMemberRepository. Still on destructive migration — see DatabaseModule.
-    version = 8,
+    // CabinMemberRepository. v9: sync_state (MIGRATION_8_9). No destructive fallback any more.
+    version = 9,
     exportSchema = true
 )
 abstract class EmoDatabase : RoomDatabase() {
@@ -22,6 +22,7 @@ abstract class EmoDatabase : RoomDatabase() {
     abstract fun journalDao(): JournalDao
     abstract fun placeDao(): PlaceDao
     abstract fun cabinMemberDao(): CabinMemberDao
+    abstract fun syncStateDao(): SyncStateDao
 
     companion object { const val NAME = "emopal.db" }
 }

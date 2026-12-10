@@ -6,7 +6,9 @@ import com.amit.emopal.data.local.CabinMemberDao
 import com.amit.emopal.data.local.CarDao
 import com.amit.emopal.data.local.EmoDatabase
 import com.amit.emopal.data.local.JournalDao
+import com.amit.emopal.data.local.Migrations
 import com.amit.emopal.data.local.PlaceDao
+import com.amit.emopal.data.local.SyncStateDao
 import com.amit.emopal.data.local.MemoryDao
 import com.amit.emopal.data.local.PetDao
 import com.amit.emopal.data.local.TrackHistoryDao
@@ -25,9 +27,9 @@ object DatabaseModule {
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): EmoDatabase =
         Room.databaseBuilder(context, EmoDatabase::class.java, EmoDatabase.NAME)
-            // Went from a needs-simulation schema to a bare name/affection one — nothing worth
-            // migrating cell-by-cell, and there's no shipped install to preserve data for.
-            .fallbackToDestructiveMigration()
+            // Real migrations only: a schema bump must never wipe a driver's memory. Every new
+            // version needs a Migration here plus a MigrationTestHelper test.
+            .addMigrations(Migrations.MIGRATION_8_9)
             .build()
 
     @Provides
@@ -50,4 +52,7 @@ object DatabaseModule {
 
     @Provides
     fun provideCabinMemberDao(db: EmoDatabase): CabinMemberDao = db.cabinMemberDao()
+
+    @Provides
+    fun provideSyncStateDao(db: EmoDatabase): SyncStateDao = db.syncStateDao()
 }

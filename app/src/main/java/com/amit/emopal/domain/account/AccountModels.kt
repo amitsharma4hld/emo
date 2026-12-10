@@ -34,3 +34,13 @@ sealed interface ApiResult<out T> {
     /** [cause] is the backend `code` when present (e.g. PURCHASE_OWNED_BY_ANOTHER_ACCOUNT), else a short reason. */
     data class Unavailable(val cause: String) : ApiResult<Nothing>
 }
+
+/** One synced row on the wire; `payload` is `{}` for a tombstone. `updatedAt` is ISO-8601. */
+@Serializable
+data class SyncRecord(
+    val kind: String,
+    val id: String,
+    val payload: JsonObject,
+    val updatedAt: String,
+    val deleted: Boolean,
+)
