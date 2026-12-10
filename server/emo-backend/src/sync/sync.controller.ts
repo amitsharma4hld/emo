@@ -18,7 +18,11 @@ const recordSchema = z
     deleted: z.boolean(),
   })
   .superRefine((r, ctx) => {
-    if (r.deleted) return; // tombstones may carry {} and skip the kind's payload schema
+    if (r.deleted) {
+      // A tombstone carries nothing: any content (e.g. a face embedding) is rejected, so {} is all that is ever stored.
+      if (Object.keys(r.payload).length > 0) ctx.addIssue({ code: 'custom', path: ['payload'], message: 'a deleted record must have an empty payload' });
+      return;
+    }
     const parsed = payloadSchemaFor(r.kind).safeParse(r.payload);
     if (!parsed.success) for (const issue of parsed.error.issues) ctx.addIssue({ code: 'custom', path: ['payload', ...issue.path], message: issue.message });
   });

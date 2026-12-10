@@ -96,6 +96,28 @@ describe('/v1/sync', () => {
     expect((await push('u1', [m, t])).json().accepted).toEqual([m.id, t.id]);
   });
 
+  it('rejects a tombstone with a non-empty payload, writing nothing', async () => {
+    const bads = [
+      rec({ kind: 'cabin_member', deleted: true, payload: { embedding: [0.1], thumbnail: 'abc' } }),
+      rec({ kind: 'pet', deleted: true, payload: { name: 'Bruno' } }),
+    ];
+    for (const bad of bads) {
+      const res = await push('u1', [rec(), bad]);
+      expect(res.statusCode).toBe(400);
+      expect(res.json().code).toBe('VALIDATION_FAILED');
+    }
+    expect((await pull('u1')).json().records).toEqual([]);
+  });
+
+  it('accepts an empty-payload tombstone for every kind and serves it back with payload {}', async () => {
+    const kinds = ['profile', 'pet', 'relationship', 'memory_fact', 'person', 'place', 'car', 'setting', 'cabin_member', 'onboarding'];
+    const tombs = kinds.map((kind) => rec({ kind, payload: {}, deleted: true }));
+    expect((await push('u1', tombs)).json().accepted).toHaveLength(10);
+    const got = (await pull('u1')).json().records;
+    expect(got).toHaveLength(10);
+    for (const r of got) expect(r).toMatchObject({ payload: {}, deleted: true });
+  });
+
   it.each([
     ['name too long', { name: 'x'.repeat(81), relationship: null, faceRegistered: false }],
     ['empty name', { name: '', relationship: null, faceRegistered: false }],
