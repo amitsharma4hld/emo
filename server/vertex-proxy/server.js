@@ -10,12 +10,15 @@
 //    numbers; never audio or transcripts), streamed into BigQuery for the fleet cost model.
 //    Always logged as structured JSON too, so Cloud Logging has it even without BigQuery.
 //
-// A leaked app key can spend Gemini quota and write telemetry rows, nothing else; rotating it is
-// one redeploy (deploy.sh).
+// Every route except /health and GET /v1/plan-limits needs the app key AND a Firebase ID token
+// (auth.js). Accounts the EMO backend lists as banned get 403 ACCOUNT_SUSPENDED; accounts past
+// 1.5x their plan's monthly budget get 429 MONTHLY_LIMIT on the model routes. A leaked app key
+// alone can no longer spend Gemini quota; rotating it is one redeploy (deploy.sh).
 
 const http = require("node:http");
 const crypto = require("node:crypto");
 const { WebSocketServer, WebSocket } = require("ws");
+const { createTokenVerifier, createDenylist } = require("./auth");
 
 const PORT = Number(process.env.PORT || 8080);
 const PROJECT = process.env.GOOGLE_CLOUD_PROJECT;
@@ -30,11 +33,6 @@ const MAX_TELEMETRY_BYTES = 16 * 1024;
 const MAX_LIVE_FRAME_BYTES = 4 * 1024 * 1024;
 const ROUTE = /^\/v1\/models\/(gemini-[A-Za-z0-9.\-]+):generateContent$/;
 const MODEL_ID = /^gemini-[A-Za-z0-9.\-]+$/;
-
-if (!PROJECT || APP_KEY.length < 32) {
-  console.error("GOOGLE_CLOUD_PROJECT and a 32+ char EMO_APP_KEY are required");
-  process.exit(1);
-}
 
 let cached = { token: "", expiresAt: 0 };
 
@@ -115,7 +113,7 @@ const TELEMETRY_FIELDS = {
   tool_cancellations: "number", interruptions: "number", false_interruptions: "number",
   latency_p50_ms: "number", latency_p90_ms: "number", interrupt_p50_ms: "number",
   reconnects: "number", est_cost_usd: "number", app_version: "string",
-  plan: "string", lite_turns: "number", live_turns: "number", reader_turns: "number",
+  user_id: "string", plan: "string", lite_turns: "number", live_turns: "number", reader_turns: "number",
   shortcut_turns: "number", capped_turns: "number", cached_tokens: "number", cost_inr: "number",
 };
 
@@ -129,7 +127,7 @@ function cleanRow(raw) {
   return row;
 }
 
-async function telemetry(req, res) {
+async function telemetry(req, res, uid) {
   const body = await readBody(req, res, MAX_TELEMETRY_BYTES);
   if (!body) return;
   let row;
@@ -138,6 +136,7 @@ async function telemetry(req, res) {
   } catch {
     return send(res, 400, { error: { code: 400, status: "INVALID_ARGUMENT", message: "Bad JSON" } });
   }
+  row.user_id = uid; // always the verified account, never a body value
   row.received_at = new Date().toISOString();
   console.log(JSON.stringify({ severity: "INFO", message: "emo_session", emo_session: row }));
   if (!BQ_DATASET || !BQ_TABLE) return send(res, 202, { stored: "logs" });
@@ -161,7 +160,9 @@ async function telemetry(req, res) {
 }
 
 // Per-plan limit overrides the app merges over its built-in defaults; {} means "use defaults".
-function planLimits() {
+function planLimits(denylist) {
+  const live = denylist.limits();
+  if (live) return live;
   try {
     const v = JSON.parse(process.env.PLAN_LIMITS_JSON || "{}");
     if (v && typeof v === "object" && !Array.isArray(v)) return v;
@@ -175,36 +176,72 @@ function planLimits() {
 
 // ── HTTP routing ────────────────────────────────────────────────────────────────────────────
 
-const server = http.createServer(async (req, res) => {
-  if (req.method === "GET" && req.url === "/health") return send(res, 200, { ok: true });
-  if (req.method === "GET" && req.url === "/v1/plan-limits") {
-    if (!keyMatches(req.headers["x-emo-key"])) {
-      return send(res, 401, { error: { code: 401, status: "UNAUTHENTICATED", message: "Bad app key" } });
+const unauthenticated = (message) => ({ error: { code: 401, status: "UNAUTHENTICATED", message } });
+
+function bearerToken(req) {
+  const m = /^Bearer\s+(.+)$/i.exec(String(req.headers.authorization || ""));
+  if (m) return m[1].trim();
+  const q = new URL(req.url || "/", "http://x").searchParams.get("access_token");
+  return q || "";
+}
+
+// Checks app key, ID token, ban and (for model routes) the spend ceiling. Returns
+// { uid } when allowed, else { status, body } for the caller to send.
+async function gate({ verifier, denylist }, req, { model }) {
+  if (!keyMatches(req.headers["x-emo-key"])) return { status: 401, body: unauthenticated("Bad app key") };
+  let uid;
+  try {
+    uid = (await verifier.verify(bearerToken(req))).uid;
+  } catch {
+    return { status: 401, body: unauthenticated("Sign in required") };
+  }
+  const d = denylist.decide(uid);
+  if (!d.allow && d.reason === "banned") return { status: 403, body: { error: "ACCOUNT_SUSPENDED" } };
+  if (!d.allow && d.reason === "spend" && model) return { status: 429, body: { error: "MONTHLY_LIMIT" } };
+  return { uid };
+}
+
+function createServer({ verifier, denylist }) {
+  const deps = { verifier, denylist };
+  const server = http.createServer(async (req, res) => {
+    if (req.method === "GET" && req.url === "/health") return send(res, 200, { ok: true });
+    if (req.method === "GET" && req.url === "/v1/plan-limits") {
+      // Fetched by the app before sign-in, so the app key alone is enough here.
+      if (!keyMatches(req.headers["x-emo-key"])) return send(res, 401, unauthenticated("Bad app key"));
+      return send(res, 200, planLimits(denylist));
     }
-    return send(res, 200, planLimits());
-  }
-  if (req.method !== "POST") return send(res, 404, { error: { code: 404, status: "NOT_FOUND", message: "Unknown route" } });
-  if (!keyMatches(req.headers["x-emo-key"])) {
-    return send(res, 401, { error: { code: 401, status: "UNAUTHENTICATED", message: "Bad app key" } });
-  }
-  const match = ROUTE.exec(req.url || "");
-  if (match) return generateContent(req, res, match[1]);
-  if (req.url === "/v1/telemetry") return telemetry(req, res);
-  send(res, 404, { error: { code: 404, status: "NOT_FOUND", message: "Unknown route" } });
-});
+    if (req.method !== "POST") return send(res, 404, { error: { code: 404, status: "NOT_FOUND", message: "Unknown route" } });
+    const match = ROUTE.exec(req.url || "");
+    const isTelemetry = req.url === "/v1/telemetry";
+    if (!match && !isTelemetry) {
+      if (!keyMatches(req.headers["x-emo-key"])) return send(res, 401, unauthenticated("Bad app key"));
+      return send(res, 404, { error: { code: 404, status: "NOT_FOUND", message: "Unknown route" } });
+    }
+    const g = await gate(deps, req, { model: !!match });
+    if (!g.uid) return send(res, g.status, g.body);
+    if (match) return generateContent(req, res, match[1]);
+    return telemetry(req, res, g.uid);
+  });
 
-// ── 2. Live relay ───────────────────────────────────────────────────────────────────────────
+  // ── 2. Live relay ─────────────────────────────────────────────────────────────────────────
 
-const liveServer = new WebSocketServer({ noServer: true, maxPayload: MAX_LIVE_FRAME_BYTES });
+  const liveServer = new WebSocketServer({ noServer: true, maxPayload: MAX_LIVE_FRAME_BYTES });
+  const REASONS = { 401: "Unauthorized", 403: "Forbidden", 404: "Not Found", 429: "Too Many Requests" };
+  const refuse = (socket, status) => {
+    socket.write(`HTTP/1.1 ${status} ${REASONS[status] || "Error"}\r\nConnection: close\r\n\r\n`);
+    socket.destroy();
+  };
 
-server.on("upgrade", (req, socket, head) => {
-  const path = (req.url || "").split("?")[0];
-  if (path !== "/v1/live" || !keyMatches(req.headers["x-emo-key"])) {
-    socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
-    return socket.destroy();
-  }
-  liveServer.handleUpgrade(req, socket, head, (client) => relay(client));
-});
+  server.on("upgrade", async (req, socket, head) => {
+    socket.on("error", () => {});
+    const path = (req.url || "").split("?")[0];
+    if (path !== "/v1/live") return refuse(socket, keyMatches(req.headers["x-emo-key"]) ? 404 : 401);
+    const g = await gate(deps, req, { model: true });
+    if (!g.uid) return refuse(socket, g.status);
+    liveServer.handleUpgrade(req, socket, head, (client) => relay(client));
+  });
+  return server;
+}
 
 // 1005/1006/1015 are reserved and can't be sent in a close frame.
 function sendableCode(code) {
@@ -298,4 +335,30 @@ async function relay(client) {
   });
 }
 
-server.listen(PORT, () => console.log(`vertex-proxy on :${PORT}, ${PROJECT}/${LOCATION}, live in ${LIVE_LOCATION}`));
+function main() {
+  if (!PROJECT || APP_KEY.length < 32) {
+    console.error("GOOGLE_CLOUD_PROJECT and a 32+ char EMO_APP_KEY are required");
+    process.exit(1);
+  }
+  const projectId = process.env.FIREBASE_PROJECT_ID;
+  if (!projectId) {
+    console.error("FIREBASE_PROJECT_ID is required: the proxy only serves signed-in users");
+    process.exit(1);
+  }
+  const backendUrl = (process.env.BACKEND_URL || "").replace(/\/+$/, "");
+  const secret = process.env.INTERNAL_SECRET || "";
+  let denylist;
+  if (backendUrl && secret) {
+    denylist = createDenylist({ url: `${backendUrl}/internal/denylist`, secret, fetch });
+    denylist.start();
+  } else {
+    console.warn("BACKEND_URL or INTERNAL_SECRET not set: denylist disabled (bans and spend ceiling not enforced)");
+    denylist = { decide: () => ({ allow: true }), limits: () => null, planOf: () => "FREE", start() {} };
+  }
+  const server = createServer({ verifier: createTokenVerifier({ projectId }), denylist });
+  server.listen(PORT, () => console.log(`vertex-proxy on :${PORT}, ${PROJECT}/${LOCATION}, live in ${LIVE_LOCATION}`));
+}
+
+if (require.main === module) main();
+
+module.exports = { createServer };

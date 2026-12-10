@@ -1,7 +1,15 @@
 {
   "name": "emopal-vertex-proxy",
   "private": true,
-  "engines": { "node": ">=20" },
-  "scripts": { "start": "node server.js" },
-  "dependencies": { "ws": "^8.18.0" }
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "jose": "5.10.0",
+    "ws": "^8.18.0"
+  }
 }
