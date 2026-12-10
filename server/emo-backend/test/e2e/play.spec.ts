@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { Pool } from 'pg';
 import { createApp } from '../../src/app.factory';
@@ -48,6 +49,7 @@ describe('Play verification and RTDN', () => {
     await pool.query('TRUNCATE emo.users CASCADE');
     play.subs.clear();
     play.acknowledged = [];
+    play.ackFailWith = null;
   });
 
   it('verifies an ACTIVE emo_plus token: stored, acknowledged once, plan PLUS', async () => {
@@ -210,6 +212,37 @@ describe('Play verification and RTDN', () => {
       expect(row.state).toBe('REVOKED');
       expect(row.auto_renewing).toBe(false);
       expect((row.expires_at as Date).getTime()).toBe(later.getTime());
+    });
+
+    it('acknowledges on a notification when the first acknowledge failed (Play refunds unacknowledged purchases after 3 days)', async () => {
+      const warned = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      await signUp('u1');
+      play.set('t1');
+      play.ackFailWith = new Error('play 503');
+      expect((await verify('u1', 't1')).statusCode).toBe(200);
+      expect(play.acknowledged).toEqual([]);
+      expect(play.subs.get('t1')!.acknowledged).toBe(false);
+      expect((await push(subscriptionMessage(2, 't1'))).statusCode).toBe(204); // ack still failing: logged, not fatal
+      expect(warned).toHaveBeenCalled();
+      play.ackFailWith = null;
+      expect((await push(subscriptionMessage(2, 't1'))).statusCode).toBe(204);
+      expect(play.acknowledged).toEqual(['t1']);
+      expect((await push(subscriptionMessage(2, 't1'))).statusCode).toBe(204); // already acknowledged: not again
+      expect(play.acknowledged).toEqual(['t1']);
+      warned.mockRestore();
+    });
+
+    it('does not acknowledge on a notification for an unacknowledged purchase that is not ACTIVE/IN_GRACE_PERIOD or is voided', async () => {
+      await signUp('u1');
+      play.set('t1', { state: 'ON_HOLD' });
+      await verify('u1', 't1');
+      expect((await push(subscriptionMessage(5, 't1'))).statusCode).toBe(204);
+      play.subs.get('t1')!.state = 'ACTIVE';
+      expect((await push({ voidedPurchaseNotification: { purchaseToken: 't1', orderId: 'o' } })).statusCode).toBe(204);
+      expect(play.acknowledged).toEqual([]);
+      play.subs.get('t1')!.state = 'IN_GRACE_PERIOD';
+      expect((await push(subscriptionMessage(6, 't1'))).statusCode).toBe(204);
+      expect(play.acknowledged).toEqual(['t1']);
     });
 
     it('an unknown token returns 204 and stores nothing', async () => {

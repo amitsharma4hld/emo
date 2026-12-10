@@ -5,6 +5,8 @@ import type { RtdnVerifier } from '../../src/play/rtdn-verifier';
 export class FakePlayClient implements PlayClient {
   subs = new Map<string, PlaySubscription>();
   acknowledged: string[] = [];
+  /** When set, acknowledge() throws it (and Play's flag stays false). */
+  ackFailWith: Error | null = null;
 
   set(token: string, sub: Partial<PlaySubscription> = {}): void {
     this.subs.set(token, {
@@ -26,6 +28,7 @@ export class FakePlayClient implements PlayClient {
   }
 
   async acknowledge(_productId: string, token: string): Promise<void> {
+    if (this.ackFailWith) throw this.ackFailWith;
     this.acknowledged.push(token);
     const sub = this.subs.get(token);
     if (sub) sub.acknowledged = true;

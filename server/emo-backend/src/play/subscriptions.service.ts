@@ -61,14 +61,7 @@ export class SubscriptionsService {
         .where(and(eq(subscriptions.purchaseToken, sub.linkedPurchaseToken), eq(subscriptions.userId, uid)));
     }
 
-    if (!sub.acknowledged && (sub.state === 'ACTIVE' || sub.state === 'IN_GRACE_PERIOD')) {
-      try {
-        await this.play.acknowledge(sub.productId, purchaseToken);
-      } catch (err) {
-        // The row is stored and the plan is live; a later verify or notification retries (Play refunds unacknowledged purchases after 3 days).
-        this.logger.warn(`Acknowledge failed for a purchase of ${uid}: ${(err as Error).message}`);
-      }
-    }
+    await this.acknowledgeIfNeeded(sub, purchaseToken, `a purchase of ${uid}`);
     return this.users.me(uid);
   }
 
@@ -102,6 +95,20 @@ export class SubscriptionsService {
         updatedAt: sql`now()`,
       })
       .where(eq(subscriptions.id, row.id));
+    if (!opts.voided) await this.acknowledgeIfNeeded(sub, purchaseToken, `subscription row ${row.id}`);
+  }
+
+  /**
+   * Acknowledges a live purchase Play still reports as unacknowledged. Play refunds a purchase that stays
+   * unacknowledged for 3 days, so verify and every notification try again; a failure is logged, never fatal.
+   */
+  private async acknowledgeIfNeeded(sub: PlaySubscription, purchaseToken: string, label: string): Promise<void> {
+    if (sub.acknowledged || (sub.state !== 'ACTIVE' && sub.state !== 'IN_GRACE_PERIOD')) return;
+    try {
+      await this.play.acknowledge(sub.productId, purchaseToken);
+    } catch (err) {
+      this.logger.warn(`Acknowledge failed for ${label}: ${(err as Error).message}`);
+    }
   }
 }
 
