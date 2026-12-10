@@ -18,7 +18,7 @@
 - No precise location stored: region is `state` and `city` text only.
 - Faces never reach the server: cabin members sync name, relationship, `faceRegistered` only.
 - Plan names `FREE`, `PLUS`, `PRO`, `MAX`; product ids `emo_plus`, `emo_pro`, `emo_max`; base plans `monthly`, `yearly`.
-- Plan limits seed (same as the app's `PlanDefaults`): FREE `{dailyTurns:10, liveTurnsPerDay:0, monthlyBudgetInr:50, webAnswersPerDay:0, cabinMembers:1, savedPlaces:2, fullMemory:false, priority:false, allTools:false}`, PLUS `{40, 2, 110, 5, 4, -1, true, false, true}`, PRO `{150, 8, 360, 30, 8, -1, true, true, true}`, MAX `{400, 400, 1400, 100, -1, -1, true, true, true}` (field order as FREE; `-1` = unlimited).
+- Plan limits seed (same as the app's `PlanDefaults`): FREE `{dailyTurns:10, liveTurnsPerDay:0, monthlyBudgetInr:50, webAnswersPerDay:0, cabinMembers:1, savedPlaces:2, fullMemory:false, priority:false, allTools:false}`, PLUS `{40, 2, 110, 5, 4, -1, true, false, true}`, PRO `{150, 8, 360, 30, 8, -1, true, true, true}`, MAX `{400, 400, 1400, 100, -1, -1, true, true, true}` (field order as FREE; `-1` above means unlimited and is stored and served as `2147483647`, the app's Int.MAX_VALUE: the app clamps negatives to 0).
 - Language values `hindi` | `hinglish` | `english`; address form `masculine` | `feminine` | `neutral` (default `neutral`).
 - Proxy fails open on its last good cache; spend ceiling = plan `monthlyBudgetInr` × 1.5.
 - Commits: no `Co-Authored-By`, no Claude/session lines (user rule).
