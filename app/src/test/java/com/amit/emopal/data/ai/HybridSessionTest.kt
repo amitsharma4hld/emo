@@ -371,6 +371,30 @@ class HybridSessionTest {
     }
 
     @Test
+    fun `a monthly-limit answer from the proxy plays the cap clip like the daily cap`() = test {
+        liteAnswer = { throw MonthlyLimitException() }
+        val r = runner(Plan.PLUS)
+        r.run("Play a video of Kishore Kumar")
+
+        assertEquals(1, r.stats.cappedTurns)
+        assertTrue(sink.written.any { it.contentEquals(capPcm) })
+        assertTrue(speech.said.isEmpty())
+        assertTrue(ledger.records.isEmpty())
+    }
+
+    @Test
+    fun `a suspended account ends the turn without any speech`() = test {
+        liteAnswer = { throw AccountSuspendedException() }
+        val r = runner(Plan.PLUS)
+        try {
+            r.run("Play a video of Kishore Kumar")
+            org.junit.Assert.fail("expected AccountSuspendedException")
+        } catch (e: AccountSuspendedException) { /* the engine ends the session */ }
+        assertTrue(speech.said.isEmpty())
+        assertTrue(reader.said.isEmpty())
+    }
+
+    @Test
     fun `a Live turn that says nothing is answered by flash-lite`() = test {
         nextPersona = { FakeVoice("persona") { _, _ -> LiveReply("", listOf(cost(TurnEngine.LIVE)), null) } }
         liteAnswer = { "Haan, bataiye." }

@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.os.Build
 import android.util.Log
 import com.amit.emopal.BuildConfig
+import com.amit.emopal.domain.ports.ProxyAuth
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -83,10 +84,19 @@ import okhttp3.Response
  */
 @Singleton
 class GeminiClient @Inject constructor(
-    @ApplicationContext private val context: Context
+    @ApplicationContext private val context: Context,
+    private val proxyAuth: ProxyAuth
 ) {
 
-    private val backend: GeminiBackend by lazy {
+    /** Tests point the client at a MockWebServer. */
+    @Volatile internal var backendOverride: GeminiBackend? = null
+
+    /** Tests: package name and cert in place of the Context's. */
+    @Volatile internal var identityOverride: Pair<String, String?>? = null
+
+    private val backend: GeminiBackend get() = backendOverride ?: resolvedBackend
+
+    private val resolvedBackend: GeminiBackend by lazy {
         resolveBackend(
             apiKey = BuildConfig.GOOGLE_API_KEY.ifBlank { BuildConfig.GEMINI_API_KEY },
             useVertex = BuildConfig.GOOGLE_GENAI_USE_VERTEXAI,
@@ -221,13 +231,19 @@ class GeminiClient @Inject constructor(
             endpoint.attempts.filter { it.model == resumeModel }.ifEmpty { listOf(LiveAttempt(resumeModel, extras = false)) }
         } else endpoint.attempts
         var lastError: Throwable? = null
-        for (attempt in attempts) {
+        var refreshedOnce = false
+        var forceNextToken = false
+        var index = 0
+        while (index < attempts.size) {
+            val attempt = attempts[index]
             val started = System.nanoTime()
+            val forceToken = forceNextToken
+            forceNextToken = false
             try {
                 val connection = GeminiLiveConnection.connect(
                     client = liveHttp,
                     url = endpoint.url,
-                    headers = endpoint.headers + androidHeaders(),
+                    headers = liveHeaders(endpoint, forceRefresh = forceToken) + androidHeaders(),
                     model = attempt.model,
                     setup = setupFor(attempt, endpoint.wireModelName(attempt.model)),
                     setupTimeoutMs = LIVE_SETUP_TIMEOUT_MS
@@ -237,12 +253,27 @@ class GeminiClient @Inject constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (e is LiveUpgradeRejectedException && backend is GeminiBackend.VertexProxy) {
+                    // The upgrade refusal carries no body; the proxy's gate gives each status one meaning.
+                    when (e.code) {
+                        403 -> { proxyAuth.onSuspended(); throw AccountSuspendedException() }
+                        429 -> throw MonthlyLimitException()
+                        401 -> if (!refreshedOnce) {
+                            // One retry with a refreshed token on the same model: it doesn't use up an attempt.
+                            refreshedOnce = true
+                            forceNextToken = true
+                            Log.i(TAG, "$caller: Live upgrade got 401, retrying with a refreshed token")
+                            continue
+                        }
+                    }
+                }
                 Log.w(TAG, "$caller: Live setup failed on ${attempt.model} (extras=${attempt.extras}): ${e.message}")
                 lastError = e
                 // On-device 2026-12-06, after a Wi-Fi switch: three 8 s timeouts in a row kept the
                 // driver waiting 24 s for the fallback. A dead network fails every model alike.
                 if (e is LiveNetworkException) break
             }
+            index++
         }
         throw GeminiLiveUnavailableException("No Live model accepted the session", lastError)
     }
@@ -253,9 +284,12 @@ class GeminiClient @Inject constructor(
      */
     suspend fun postTelemetry(row: JsonObject): Boolean {
         val proxy = runCatching { backend }.getOrNull() as? GeminiBackend.VertexProxy ?: return false
+        val bearer = runCatching { proxyBearer() }.getOrNull()
+        if (bearer == null && !proxyAuth.allowKeyOnly) return false
         val request = Request.Builder()
             .url(proxy.telemetryUrl())
             .header(proxy.authHeader, proxy.apiKey)
+            .apply { bearer?.let { header("Authorization", "Bearer $it") } }
             .post(row.toString().toRequestBody(JSON_MEDIA_TYPE))
             .build()
         return runCatching {
@@ -301,8 +335,25 @@ class GeminiClient @Inject constructor(
     }
 
     private fun androidHeaders(): Map<String, String> = buildMap {
-        put("X-Android-Package", context.packageName)
-        androidCert?.let { put("X-Android-Cert", it) }
+        put("X-Android-Package", identityOverride?.first ?: context.packageName)
+        (identityOverride?.second ?: if (identityOverride == null) androidCert else null)?.let { put("X-Android-Cert", it) }
+    }
+
+    /**
+     * The ID token for a proxy request. Null only in the debug bypass (key-only requests); signed
+     * out otherwise throws [NotSignedInException] before anything is sent. Never logged.
+     */
+    private suspend fun proxyBearer(forceRefresh: Boolean = false): String? {
+        val token = proxyAuth.bearer(forceRefresh)
+        if (token == null && !proxyAuth.allowKeyOnly) throw NotSignedInException()
+        return token
+    }
+
+    /** The Live upgrade's headers: the endpoint's own plus, on the proxy, the bearer token. */
+    internal suspend fun liveHeaders(endpoint: LiveEndpoint, forceRefresh: Boolean): Map<String, String> {
+        if (backend !is GeminiBackend.VertexProxy) return endpoint.headers
+        val token = proxyBearer(forceRefresh) ?: return endpoint.headers
+        return endpoint.headers + ("Authorization" to "Bearer $token")
     }
 
     /** No read timeout: a Live socket sits quiet between turns. Pings keep NAT and Cloud Run's
@@ -398,14 +449,33 @@ class GeminiClient @Inject constructor(
         }
     }
 
-    /** POST `:generateContent`, cancelling the HTTP call if the coroutine is cancelled. */
+    /** POST `:generateContent`; on the proxy a 401 refreshes the ID token and retries once. */
     private suspend fun post(backend: GeminiBackend, modelName: String, body: JsonObject, timeoutMs: Long): JsonObject {
+        val bearer = if (backend is GeminiBackend.VertexProxy) proxyBearer() else null
+        try {
+            return postOnce(backend, modelName, body, timeoutMs, bearer)
+        } catch (e: GeminiApiException) {
+            if (backend !is GeminiBackend.VertexProxy || e.code != 401) throw e
+            val fresh = proxyAuth.bearer(forceRefresh = true) ?: throw e
+            return postOnce(backend, modelName, body, timeoutMs, fresh)
+        }
+    }
+
+    /** One POST, cancelling the HTTP call if the coroutine is cancelled. */
+    private suspend fun postOnce(
+        backend: GeminiBackend,
+        modelName: String,
+        body: JsonObject,
+        timeoutMs: Long,
+        bearer: String?
+    ): JsonObject {
         val requestBuilder = Request.Builder()
             .url(backend.generateContentUrl(modelName))
             .header(backend.authHeader, backend.apiKey)
-            .header("X-Android-Package", context.packageName)
+            .header("X-Android-Package", identityOverride?.first ?: context.packageName)
             .post(body.toString().toRequestBody(JSON_MEDIA_TYPE))
-        androidCert?.let { requestBuilder.header("X-Android-Cert", it) }
+        bearer?.let { requestBuilder.header("Authorization", "Bearer $it") }
+        androidHeaders()["X-Android-Cert"]?.let { requestBuilder.header("X-Android-Cert", it) }
         val call = http.newBuilder()
             .callTimeout(timeoutMs, TimeUnit.MILLISECONDS)
             .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
@@ -423,7 +493,7 @@ class GeminiClient @Inject constructor(
                     val result = runCatching {
                         response.use {
                             val text = it.body?.string().orEmpty()
-                            if (!it.isSuccessful) throw GeminiApiException.from(it.code, text)
+                            if (!it.isSuccessful) throw apiError(backend, it.code, text)
                             Json.parseToJsonElement(text).jsonObject
                         }
                     }
@@ -431,6 +501,20 @@ class GeminiClient @Inject constructor(
                 }
             })
         }
+    }
+
+    /** The proxy's account answers get their own exceptions; everything else is an ordinary API error. */
+    private fun apiError(backend: GeminiBackend, code: Int, body: String): Exception {
+        if (backend is GeminiBackend.VertexProxy) {
+            val proxyCode = runCatching { Json.parseToJsonElement(body).jsonObject["error"]?.jsonPrimitive?.contentOrNull }.getOrNull()
+            Log.w(TAG, "proxy answered $code ${proxyCode.orEmpty()}")
+            if (code == 403 && proxyCode == "ACCOUNT_SUSPENDED") {
+                proxyAuth.onSuspended()
+                return AccountSuspendedException()
+            }
+            if (code == 429 && proxyCode == "MONTHLY_LIMIT") return MonthlyLimitException()
+        }
+        return GeminiApiException.from(code, body)
     }
 
     /** Per-model token totals for successful calls since process start. */
@@ -859,6 +943,19 @@ class GeminiApiException(val code: Int, val status: String?, message: String) :
         }
     }
 }
+
+/** The proxy refused the account (403 ACCOUNT_SUSPENDED): the session ends with no speech. */
+class AccountSuspendedException : RuntimeException("account suspended")
+
+/** The account passed its monthly spend ceiling (429 MONTHLY_LIMIT): handled like the daily cap. */
+class MonthlyLimitException : RuntimeException("monthly allowance used up")
+
+/** No ID token (signed out): nothing is sent; treated as the network being unavailable. */
+class NotSignedInException : IOException("not signed in")
+
+/** The Live WebSocket upgrade was answered with an HTTP [code] instead of switching protocols. */
+class LiveUpgradeRejectedException(val code: Int, cause: Throwable? = null) :
+    IllegalStateException("socket failed (HTTP $code): ${cause?.message}", cause)
 
 /** A model call (or the whole chain) ran out of time. */
 class GeminiTimeoutException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)

@@ -254,6 +254,10 @@ class HybridConversationEngine @Inject constructor(
                 handBack = runner.startedMedia
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
+            } catch (e: AccountSuspendedException) {
+                // The account gate shows Suspended and stops the service: end the session, say nothing.
+                Log.w(TAG, "account suspended: ending the session")
+                handBack = true
             } catch (e: Exception) {
                 // A bad turn says nothing about the next one: log it, keep the session.
                 Log.w(TAG, "turn failed", e)

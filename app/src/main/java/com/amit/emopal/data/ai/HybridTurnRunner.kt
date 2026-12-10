@@ -249,8 +249,13 @@ class HybridTurnRunner(
         val checkpoint = chat.checkpoint()
         try {
             val asked = askChat(prompt, costs, apologise = !prompt.trimStart().startsWith("["))
-            val outcome = if (asked.reply == null && safetyLine != null) ChatOutcome(reply = safetyLine) else asked
+            val outcome = if (asked.reply == null && !asked.capped && safetyLine != null) ChatOutcome(reply = safetyLine) else asked
             filler?.join()
+            if (outcome.capped) {
+                // An app note is skipped at the cap; a driver's turn gets the capped clip.
+                if (category != null || safetyLine != null) capped(language)
+                return@coroutineScope
+            }
             outcome.apology?.let { speech.say(it) }
             outcome.reply?.let { reply ->
                 onSaid(reply)
@@ -335,9 +340,9 @@ class HybridTurnRunner(
     // ── Pieces ──
 
     /** What flash-lite came back with: a reply to read out, or an apology to say (after the filler). */
-    private class ChatOutcome(val reply: String? = null, val apology: String? = null)
+    private class ChatOutcome(val reply: String? = null, val apology: String? = null, val capped: Boolean = false)
 
-    /** flash-lite's function-calling loop. Never throws except on cancellation. */
+    /** flash-lite's function-calling loop. Throws only on cancellation or [AccountSuspendedException]. */
     private suspend fun askChat(prompt: String, costs: MutableList<TurnCost>, apologise: Boolean): ChatOutcome {
         val checkpoint = chat.checkpoint()
         try {
@@ -364,6 +369,15 @@ class HybridTurnRunner(
         } catch (e: GeminiTimeoutException) {
             Log.w(TAG, "flash-lite timed out", e)
             return ChatOutcome(apology = "Sorry, that's taking too long — try asking again.")
+        } catch (e: AccountSuspendedException) {
+            // The gate shows Suspended; the session ends with nothing said.
+            chat.rollbackTo(checkpoint)
+            throw e
+        } catch (e: MonthlyLimitException) {
+            // Past the month's ceiling: the same capped clip as the daily cap, never silence.
+            Log.w(TAG, "monthly limit reached")
+            chat.rollbackTo(checkpoint)
+            return ChatOutcome(capped = true)
         } catch (e: GeminiBusyException) {
             Log.w(TAG, "flash-lite busy", e)
             return ChatOutcome(apology = "I'm a bit swamped right now — try asking again in a moment.")

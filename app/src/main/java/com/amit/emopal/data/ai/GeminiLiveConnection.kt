@@ -123,11 +123,10 @@ class GeminiLiveConnection private constructor(
                 }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    val detail = response?.let { " (HTTP ${it.code})" }.orEmpty()
                     // No HTTP response at all means the network, not the model: retrying another
                     // model over the same network only adds wait.
                     val error = if (response == null) LiveNetworkException("socket failed: ${t.message}", t)
-                        else IllegalStateException("socket failed$detail: ${t.message}", t)
+                        else LiveUpgradeRejectedException(response.code, t)
                     ready.completeExceptionally(error)
                     connection.onClosed(-1, t.message.orEmpty(), t)
                 }

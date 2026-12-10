@@ -2,6 +2,8 @@ package com.amit.emopal.di
 
 import com.amit.emopal.data.account.FirebaseAuthSession
 import com.amit.emopal.domain.ports.AuthSession
+import com.amit.emopal.domain.ports.ProxyAuth
+import com.amit.emopal.data.account.AccountProxyAuth
 import com.amit.emopal.BuildConfig
 import android.content.Context
 import com.amit.emopal.data.account.AccountRepository
@@ -35,6 +37,11 @@ abstract class AccountModule {
         @Singleton
         fun provideEmoApi(auth: AuthSession): EmoApi =
             EmoApi(BuildConfig.EMO_API_URL.trim().trimEnd('/'), OkHttpClient(), auth)
+
+        @Provides
+        @Singleton
+        fun provideProxyAuth(auth: AuthSession, accounts: AccountRepository): ProxyAuth =
+            AccountProxyAuth(auth, accounts)
 
         @Provides
         @Singleton
