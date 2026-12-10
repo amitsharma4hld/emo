@@ -53,6 +53,10 @@ val privacyUrl: String = localProperties.getProperty("PRIVACY_URL", "").trim()
 val termsUrl: String = localProperties.getProperty("TERMS_URL", "").trim()
 val supportEmail: String = localProperties.getProperty("SUPPORT_EMAIL", "").trim()
 
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 android {
     namespace = "com.amit.emopal"
     compileSdk = 34
@@ -89,6 +93,8 @@ android {
         // is arm64, so the other three are pure APK bloat.
         ndk { abiFilters += "arm64-v8a" }
     }
+
+    sourceSets["androidTest"].assets.srcDir("$projectDir/schemas")
 
     buildTypes {
         release {
