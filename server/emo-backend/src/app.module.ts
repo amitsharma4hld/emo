@@ -21,6 +21,7 @@ import { PlayModule } from './play/play.module';
 import { GooglePlayClient, type PlayClient } from './play/play-client';
 import { GoogleRtdnVerifier, type RtdnVerifier } from './play/rtdn-verifier';
 import { PlansModule } from './plans/plans.module';
+import { SyncModule } from './sync/sync.module';
 import { UsersModule } from './users/users.module';
 
 /** Replaceable providers. Tests pass fakes through createApp(overrides); later tasks bind real defaults below. */
@@ -65,7 +66,7 @@ export class AppModule {
     const env = loadEnv();
     return {
       module: AppModule,
-      imports: [ProvidersModule.register(env, overrides), DatabaseModule, PlansModule, UsersModule, PlayModule],
+      imports: [ProvidersModule.register(env, overrides), DatabaseModule, PlansModule, UsersModule, PlayModule, SyncModule],
       controllers: [HealthController],
       providers: [{ provide: APP_FILTER, useClass: ProblemDetailsFilter }],
     };

@@ -27,7 +27,7 @@ describe('errors raised by Fastify itself', () => {
   });
 
   it('body over the limit -> 413 PAYLOAD_TOO_LARGE', async () => {
-    const res = await post(JSON.stringify({ x: 'a'.repeat(1024 * 1024 + 10) }));
+    const res = await post(JSON.stringify({ x: 'a'.repeat(5 * 1024 * 1024 + 10) }));
     expect(res.statusCode).toBe(413);
     expect(res.json()).toMatchObject({ status: 413, code: 'PAYLOAD_TOO_LARGE' });
   });

@@ -1,4 +1,4 @@
-import { boolean, integer, jsonb, pgSchema, text, timestamp } from 'drizzle-orm/pg-core';
+import { boolean, index, integer, jsonb, pgSchema, primaryKey, text, timestamp, uuid } from 'drizzle-orm/pg-core';
 
 /**
  * Every EMO table lives in the `emo` schema. Exported so drizzle-kit owns it: the initial migration
@@ -85,3 +85,23 @@ export const planGrants = emo.table('plan_grants', {
   grantedBy: text('granted_by'),
   revokedAt: timestamp('revoked_at', { withTimezone: true }),
 });
+
+/**
+ * Synced app data, last-write-wins per (user, kind, id). `updatedAt` is the phone's clock and decides conflicts;
+ * `serverUpdatedAt` is the server's change sequence that pull pages by. Deletions stay as tombstones.
+ */
+export const syncRecords = emo.table(
+  'sync_records',
+  {
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    kind: text('kind').notNull(),
+    id: uuid('id').notNull(),
+    payload: jsonb('payload').notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull(),
+    deleted: boolean('deleted').notNull().default(false),
+    serverUpdatedAt: timestamp('server_updated_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.kind, t.id] }), index('sync_records_user_server_updated_idx').on(t.userId, t.serverUpdatedAt)],
+);

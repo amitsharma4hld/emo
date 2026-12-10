@@ -137,7 +137,7 @@ export class UsersService {
     return row;
   }
 
-  private async requireActive(uid: string): Promise<UserRow> {
+  async requireActive(uid: string): Promise<UserRow> {
     const row = await this.requireAccount(uid);
     this.assertNotBanned(row);
     return row;
