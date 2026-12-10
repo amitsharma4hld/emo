@@ -11,19 +11,21 @@ import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
-/** Push updates: shown as a notification (silent channel while driving), never spoken. */
+/**
+ * Push updates: shown as a notification (silent channel while driving), never spoken.
+ * The server must send data-only pushes (title/body/link in `data`): a push with a `notification`
+ * payload is shown by the system while the app is in the background, on the default channel,
+ * so the quiet-while-driving channel can't apply.
+ */
 @AndroidEntryPoint
 class EmoMessagingService : FirebaseMessagingService() {
     @Inject lateinit var registrar: DeviceRegistrar
     @Inject lateinit var drivingStatus: DrivingStatus
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-
     override fun onNewToken(token: String) {
-        scope.launch { registrar.onNewToken(token) }
+        appScope.launch { registrar.onNewToken(token) } // outlives this service instance
     }
 
     override fun onMessageReceived(message: RemoteMessage) {
@@ -31,8 +33,7 @@ class EmoMessagingService : FirebaseMessagingService() {
         EmoNotifications.post(applicationContext, content, drivingStatus.moving)
     }
 
-    override fun onDestroy() {
-        scope.cancel()
-        super.onDestroy()
+    private companion object {
+        val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     }
 }

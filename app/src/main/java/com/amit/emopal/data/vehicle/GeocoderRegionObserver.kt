@@ -76,7 +76,7 @@ class GeocoderRegionObserver @Inject constructor(
                 ?.let { address ->
                     val state = address.adminArea?.trim().orEmpty()
                     val city = (address.locality ?: address.subAdminArea)?.trim().orEmpty()
-                    if (state.isNotEmpty() && city.isNotEmpty()) store.setSeen(Region(state, city))
+                    store.record(state, city)
                     address.locality ?: address.subAdminArea ?: address.adminArea
                 }
         }.getOrNull()

@@ -34,4 +34,11 @@ class NotificationPolicyTest {
         assertNull(NotificationPolicy.content(null, null, emptyMap()))
         assertNull(NotificationPolicy.content("  ", "", mapOf("link" to "plans")))
     }
+
+    @Test fun open_extra_wins_and_link_is_the_background_push_fallback() {
+        assertEquals(NotificationLink.PLANS, NotificationLink.fromExtras("plans", "settings"))
+        assertEquals(NotificationLink.SETTINGS, NotificationLink.fromExtras(null, "settings"))
+        assertNull(NotificationLink.fromExtras(null, "bogus"))
+        assertNull(NotificationLink.fromExtras(null, null))
+    }
 }

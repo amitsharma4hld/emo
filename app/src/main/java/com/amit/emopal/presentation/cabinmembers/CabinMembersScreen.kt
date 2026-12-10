@@ -171,12 +171,9 @@ private fun MemberRow(member: CabinMember, needsFace: Boolean, onRename: () -> U
                 maxLines = 1
             )
             if (needsFace) {
-                Text(
-                    "Face not on this phone — Register face",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                )
-                TextButton(onClick = onAddSamples) { Text("Register face") }
+                TextButton(onClick = onAddSamples) {
+                    Text("Face not on this phone — Register face", color = MaterialTheme.colorScheme.error)
+                }
             }
             Row {
                 TextButton(onClick = onAddSamples) { Text("Add photo") }

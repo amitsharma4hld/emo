@@ -63,7 +63,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         pendingOpener.value = intent.getStringExtra(EXTRA_OPENER)
-        pendingLink.value = NotificationLink.fromValue(intent.getStringExtra(EXTRA_OPEN))
+        pendingLink.value = NotificationLink.fromExtras(intent.getStringExtra(EXTRA_OPEN), intent.getStringExtra(EXTRA_LINK))
         com.amit.emopal.data.vehicle.DebugDriveOverride.set(intent.getStringExtra(EXTRA_DRIVE))
         setContent {
             EmoPalTheme {
@@ -108,6 +108,8 @@ class MainActivity : ComponentActivity() {
                         showSettings = target == NotificationLink.SETTINGS
                         showCabinMembers = target == NotificationLink.CABIN_MEMBERS
                         pendingLink.value = null
+                        intent.removeExtra(EXTRA_OPEN)
+                        intent.removeExtra(EXTRA_LINK)
                     }
                     when {
                         isCoverScreen -> CoverHomeRoute()
@@ -156,13 +158,15 @@ class MainActivity : ComponentActivity() {
         com.amit.emopal.data.vehicle.DebugDriveOverride.set(intent.getStringExtra(EXTRA_DRIVE))
         android.util.Log.d("MainActivity", "onNewIntent opener=${intent.getStringExtra(EXTRA_OPENER)} drive=${intent.getStringExtra(EXTRA_DRIVE)}")
         pendingOpener.value = intent.getStringExtra(EXTRA_OPENER)
-        pendingLink.value = NotificationLink.fromValue(intent.getStringExtra(EXTRA_OPEN))
+        pendingLink.value = NotificationLink.fromExtras(intent.getStringExtra(EXTRA_OPEN), intent.getStringExtra(EXTRA_LINK))
     }
 
     companion object {
         const val EXTRA_OPENER = "opener"
         /** A notification tap: one of plans | settings | cabin_members; anything else is ignored. */
         const val EXTRA_OPEN = "open"
+        /** The data key of a push the system showed itself while the app was in the background. */
+        const val EXTRA_LINK = "link"
         /** Debug builds: "moving" / "parked" / "real" — see DebugDriveOverride. */
         const val EXTRA_DRIVE = "drive"
         const val ENTITLEMENT_REFRESH_INTERVAL_MS = 6 * 60 * 60 * 1000L

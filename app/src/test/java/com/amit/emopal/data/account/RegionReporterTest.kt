@@ -94,4 +94,10 @@ class RegionReporterTest {
         assertEquals(1, calls.size)
         job.cancel()
     }
+
+    @Test fun a_fix_without_a_city_clears_the_stale_city() {
+        store.record("Karnataka", "Bengaluru")
+        store.record("Karnataka", "")
+        assertNull(store.seen())
+    }
 }

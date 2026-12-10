@@ -6,6 +6,9 @@ enum class NotificationLink(val value: String) {
 
     companion object {
         fun fromValue(value: String?): NotificationLink? = entries.firstOrNull { it.value == value }
+
+        /** `open` is what EMO's own notifications carry; a system-shown background push carries its data key `link`. */
+        fun fromExtras(open: String?, link: String?): NotificationLink? = fromValue(open ?: link)
     }
 }
 
