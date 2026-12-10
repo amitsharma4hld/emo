@@ -175,4 +175,16 @@ class EmoApiTest {
         assertNull(r)
         assertTrue("took ${System.currentTimeMillis() - started} ms", System.currentTimeMillis() - started < 1_500)
     }
+
+    @Test fun aBadRequestCarriesTheRecordIdAndIssuePaths() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(400).setHeader("Content-Type", "application/problem+json")
+            .setBody("""{"status":400,"code":"CLOCK_SKEW","detail":"x","id":"rec-1"}"""))
+        assertEquals(ApiResult.Unavailable("CLOCK_SKEW", ApiResult.BadRequest(id = "rec-1")), api.syncPush(emptyList()))
+        server.enqueue(MockResponse().setResponseCode(400).setHeader("Content-Type", "application/problem+json")
+            .setBody("""{"status":400,"code":"VALIDATION_FAILED","issues":[{"path":"records.3.payload.name","message":"too long"}]}"""))
+        assertEquals(
+            ApiResult.Unavailable("VALIDATION_FAILED", ApiResult.BadRequest(issuePaths = listOf("records.3.payload.name"))),
+            api.syncPush(emptyList()),
+        )
+    }
 }

@@ -24,6 +24,10 @@ import com.amit.emopal.data.sync.ProactiveSettingsAccess
 import com.amit.emopal.data.sync.RelationshipSyncSource
 import com.amit.emopal.data.sync.SettingSyncSource
 import com.amit.emopal.data.sync.SyncCoordinator
+import com.amit.emopal.data.sync.SyncOwnerGuard
+import com.amit.emopal.data.account.DeviceRegistrar
+import com.google.firebase.messaging.FirebaseMessaging
+import kotlinx.coroutines.tasks.await
 import com.amit.emopal.data.sync.SyncRepository
 import com.amit.emopal.data.sync.SyncTrigger
 import com.amit.emopal.domain.event.DrivingEventBus
@@ -70,7 +74,14 @@ object SyncModule {
             { debugPlan.set(null) },
             { cabinMembers.setRecognitionEnabled(false) }, // its default
         ),
+        files = LocalDataWiper.personalFiles(context.getExternalFilesDir(null), context.filesDir),
     )
+
+    /** No AccountRepository here: AccountRepository asks this guard before going Active. */
+    @Provides
+    @Singleton
+    fun provideSyncOwnerGuard(store: PrefsSyncStore, wiper: LocalDataWiper, auth: AuthSession): SyncOwnerGuard =
+        SyncOwnerGuard(store, wiper, currentUid = { auth.uid.value })
 
     @Provides
     @Singleton
@@ -82,6 +93,7 @@ object SyncModule {
         stateDao: SyncStateDao,
         store: PrefsSyncStore,
         wiper: LocalDataWiper,
+        owner: SyncOwnerGuard,
         petDao: PetDao,
         memoryDao: MemoryDao,
         placeDao: PlaceDao,
@@ -108,6 +120,12 @@ object SyncModule {
         store = store,
         wiper = wiper,
         clock = System::currentTimeMillis,
+        owner = owner,
+        afterSignOut = {
+            // Stop pushes for the signed-out account reaching this phone (best effort; FirebaseApp may not exist).
+            if (auth.configured) runCatching { FirebaseMessaging.getInstance().deleteToken().await() }
+            context.getSharedPreferences(DeviceRegistrar.NAME, Context.MODE_PRIVATE).edit().clear().commit()
+        },
     )
 
     @Provides

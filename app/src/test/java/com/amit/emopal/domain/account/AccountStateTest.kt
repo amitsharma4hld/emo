@@ -56,4 +56,12 @@ class AccountStateTest {
         assertTrue(!AccountState.SignedOut.allowsCompanion)
         assertTrue(!AccountState.NotConfigured.allowsCompanion)
     }
+
+    @Test fun whileDrivingAStaleCacheStillHolds() {
+        assertEquals(
+            AccountState.Active(me(), offline = true),
+            nextState("u1", cached(at = 0), ApiResult.Unavailable("io"), 100 * hour, moving = true),
+        )
+        assertEquals(AccountState.Checking, nextState("u1", cached("other"), ApiResult.Unavailable("io"), 1 * hour, moving = true))
+    }
 }

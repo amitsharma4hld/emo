@@ -1,6 +1,11 @@
 package com.amit.emopal.notification
 
+import com.amit.emopal.domain.account.AccountState
+import com.amit.emopal.domain.account.Me
+import com.amit.emopal.domain.account.MeUser
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -40,5 +45,14 @@ class NotificationPolicyTest {
         assertEquals(NotificationLink.SETTINGS, NotificationLink.fromExtras(null, "settings"))
         assertNull(NotificationLink.fromExtras(null, "bogus"))
         assertNull(NotificationLink.fromExtras(null, null))
+    }
+
+    @Test fun pushes_are_shown_only_to_an_active_account() {
+        val me = Me(user = MeUser(uid = "u1"), plan = "free", planSource = "none")
+        assertTrue(NotificationPolicy.accepts(AccountState.Active(me, offline = false)))
+        assertTrue(NotificationPolicy.accepts(AccountState.Active(me, offline = true)))
+        for (s in listOf(AccountState.SignedOut, AccountState.Checking, AccountState.Suspended, AccountState.NotConfigured, AccountState.DebugBypass)) {
+            assertFalse("$s", NotificationPolicy.accepts(s))
+        }
     }
 }

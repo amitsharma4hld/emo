@@ -11,7 +11,10 @@ import com.amit.emopal.domain.model.ConversationLanguage
 import com.amit.emopal.domain.ports.AuthSession
 import com.amit.emopal.domain.ports.SignInResult
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -81,11 +84,134 @@ class AccountRepositoryTest {
 
     private val local = FakeLocalLanguage()
 
+    /** Records the order of owner checks against the account states seen so far. */
+    private class FakeGuard(var owner: String? = null) : LocalOwnerGuard {
+        val events = mutableListOf<String>()
+        var seen: () -> List<AccountState> = { emptyList() }
+        var statesAtWipe: List<AccountState>? = null
+        override fun owns(uid: String) = owner == null || owner == uid
+        override suspend fun ensureOwner(uid: String) {
+            if (owner != null && owner != uid) {
+                events += "wipe"
+                statesAtWipe = seen()
+            }
+            owner = uid
+        }
+        override suspend fun onSignedOut() { events += "signedOut" }
+    }
+
     private fun TestScope.repo(
         auth: AuthSession, backend: AccountBackend, store: AccountStore, debug: Boolean = false,
+        guard: LocalOwnerGuard = FakeGuard(), moving: () -> Boolean = { false },
+        driveEnds: MutableSharedFlow<Unit> = MutableSharedFlow(),
     ) = AccountRepository(
-        auth, backend, store, CoroutineScopeOf(this), { testScheduler.currentTime }, debug, local
+        auth, backend, store, CoroutineScopeOf(this), { testScheduler.currentTime }, debug, local,
+        ownerGuard = guard, moving = moving, driveEnds = driveEnds,
     )
+
+    /** Every state [r] takes, in order (an unconfined collector sees each one). */
+    private fun TestScope.statesOf(r: AccountRepository): MutableList<AccountState> {
+        val states = mutableListOf<AccountState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { r.state.collect { states += it } }
+        return states
+    }
+
+    private fun meOf(uid: String) = Me(user = MeUser(uid = uid), plan = "free", planSource = "none")
+
+    @Test fun anotherAccountsDataIsWipedBeforeTheNewUidIsEverActive() = runTest(StandardTestDispatcher()) {
+        val guard = FakeGuard(owner = "A")
+        val r = repo(FakeAuth("u1"), FakeBackend(ArrayDeque(listOf(ApiResult.Ok(me())))), MemoryStore(), guard = guard)
+        val states = statesOf(r)
+        guard.seen = { states.toList() }
+        runCurrent()
+        assertEquals(listOf("wipe"), guard.events)
+        assertTrue(guard.statesAtWipe!!.none { it is AccountState.Active })
+        assertEquals(AccountState.Active(me(), offline = false), r.state.value)
+        assertEquals("u1", guard.owner)
+    }
+
+    @Test fun aCachedAccountOverAnotherOwnersDataStartsCheckingNotActive() = runTest(StandardTestDispatcher()) {
+        val guard = FakeGuard(owner = "A")
+        val store = MemoryStore().also { it.cached = CachedMe("u1", me(), 0) }
+        val r = repo(FakeAuth("u1"), FakeBackend(ArrayDeque(listOf(ApiResult.Unavailable("io")))), store, guard = guard)
+        val states = statesOf(r)
+        guard.seen = { states.toList() }
+        assertEquals(AccountState.Checking, r.state.value)
+        runCurrent()
+        assertEquals(listOf("wipe"), guard.events)
+        assertTrue(guard.statesAtWipe!!.none { it is AccountState.Active })
+        assertEquals(AccountState.Active(me(), offline = true), r.state.value)
+    }
+
+    @Test fun switchingAccountsWipesBeforeTheSecondIsActive() = runTest(StandardTestDispatcher()) {
+        val guard = FakeGuard()
+        val auth = FakeAuth("u1")
+        val backend = FakeBackend(ArrayDeque(listOf(ApiResult.Ok(me()))))
+        val r = repo(auth, backend, MemoryStore(), guard = guard)
+        runCurrent()
+        assertEquals("u1", guard.owner)
+        val states = statesOf(r)
+        guard.seen = { states.toList() }
+        backend.answers.clear(); backend.answers.add(ApiResult.Ok(meOf("u2")))
+        auth.uid.value = "u2"
+        runCurrent()
+        assertEquals(listOf("wipe"), guard.events)
+        assertTrue(guard.statesAtWipe!!.none { it is AccountState.Active && it.me.user.uid == "u2" })
+        assertEquals(AccountState.Active(meOf("u2"), offline = false), r.state.value)
+    }
+
+    @Test fun firebaseSigningOutOnItsOwnTellsTheOwnerGuard() = runTest(StandardTestDispatcher()) {
+        val guard = FakeGuard()
+        val auth = FakeAuth("u1")
+        val r = repo(auth, FakeBackend(ArrayDeque(listOf(ApiResult.Ok(me())))), MemoryStore(), guard = guard)
+        runCurrent()
+        assertTrue(guard.events.isEmpty())
+        auth.uid.value = null // e.g. the token refresh found the user disabled
+        runCurrent()
+        assertEquals(AccountState.SignedOut, r.state.value)
+        assertEquals(listOf("signedOut"), guard.events)
+    }
+
+    @Test fun aStaleCacheHoldsWhileDrivingUntilTheDriveEnds() = runTest(StandardTestDispatcher()) {
+        advanceTimeBy(73L * 60 * 60 * 1000) // past the 72 h grace
+        val store = MemoryStore().also { it.cached = CachedMe("u1", me(), 0) }
+        var driving = true
+        val driveEnds = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        val r = repo(FakeAuth(), FakeBackend(ArrayDeque(listOf(ApiResult.Unavailable("io")))), store,
+            moving = { driving }, driveEnds = driveEnds)
+        assertEquals(AccountState.Active(me(), offline = true), r.state.value)
+        runCurrent()
+        assertEquals(AccountState.Active(me(), offline = true), r.state.value)
+        driving = false
+        driveEnds.tryEmit(Unit)
+        runCurrent()
+        assertEquals(AccountState.Checking, r.state.value)
+    }
+
+    @Test fun aLanguageTheServerRejectsIsNotRetriedForever() = runTest(StandardTestDispatcher()) {
+        val store = MemoryStore()
+        val backend = FakeBackend(ArrayDeque(listOf(ApiResult.Ok(meWith(null)))))
+        val r = repo(FakeAuth(), backend, store)
+        runCurrent()
+        backend.patchAnswer = ApiResult.Unavailable("VALIDATION_FAILED", ApiResult.BadRequest())
+        r.setLanguage(LanguageChoice.HINDI)
+        assertEquals(null, store.pending["u1"])
+        assertEquals(ConversationLanguage.HINDI, local.value) // still used on this phone
+    }
+
+    @Test fun proxyAuthConfirmsSuspensionOnlyWhenTheBackendSaysSo() = runTest(StandardTestDispatcher()) {
+        val auth = FakeAuth()
+        val backend = FakeBackend(ArrayDeque(listOf(ApiResult.Ok(me()))))
+        val r = repo(auth, backend, MemoryStore())
+        runCurrent()
+        val proxy = AccountProxyAuth(auth, r)
+        backend.answers.clear(); backend.answers.add(ApiResult.Unavailable("HTTP 403"))
+        assertEquals(false, proxy.confirmSuspended())
+        assertTrue(r.state.value is AccountState.Active)
+        backend.answers.clear(); backend.answers.add(ApiResult.Suspended)
+        assertEquals(true, proxy.confirmSuspended())
+        assertEquals(AccountState.Suspended, r.state.value)
+    }
 
     private fun meWith(language: String?) = Me(user = MeUser(uid = "u1", language = language), plan = "free", planSource = "none")
 
@@ -183,7 +309,7 @@ class AccountRepositoryTest {
         val auth = FakeAuth()
         val r = repo(auth, FakeBackend(ArrayDeque(listOf(ApiResult.Ok(me())))), MemoryStore())
         runCurrent()
-        r.signOut(); runCurrent()
+        auth.signOut(); runCurrent()
         assertEquals(AccountState.SignedOut, r.state.value)
     }
 

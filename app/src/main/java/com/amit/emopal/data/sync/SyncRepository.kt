@@ -125,11 +125,16 @@ class SyncRepository(
     private val wiper: LocalWipe,
     private val clock: () -> Long,
     private val log: (String) -> Unit = { Log.w(TAG, it) },
+    private val owner: SyncOwnerGuard = SyncOwnerGuard(store, wiper, { auth.uid.value }, log),
+    /** Best-effort clean-up after a sign-out wipe (the FCM token); never blocks or fails sign-out. */
+    private val afterSignOut: suspend () -> Unit = {},
 ) {
     /** Applied in this order, so a person lands before the facts that point at it. */
     private val sources = sources.sortedBy { if (it.kind == SyncKinds.MEMORY_FACT) 1 else 0 }
     private val byKind = sources.associateBy { it.kind }
     private val mutex = Mutex()
+    /** Server clock minus this phone's, from the last pull's `serverTime` (R11): local edits are stamped on server time. */
+    @Volatile private var serverOffsetMs = 0L
 
     private val _restorePrompt = MutableStateFlow(false)
     /** True while "Restore your EMO from your account?" waits for [answerRestore]. */
@@ -153,18 +158,13 @@ class SyncRepository(
         }
         if (accountState.value !is AccountState.Active) return@withLock SyncResult.NotActive
         val uid = auth.uid.value ?: return@withLock SyncResult.NotActive
-        val owner = store.owner()
-        if (owner != null && owner != uid) {
-            // Another account's data is still here (signed out without our wipe): never mix or upload it.
-            log("sync: local data belongs to another account; wiping it")
-            wiper.wipeAll(keepAccount = true)
-        }
-        // From here on the local data is this account's (owner null = pre-accounts data, adopted by the first).
-        store.setOwner(uid)
+        // Another account's data (or writes that landed after a wipe) is never mixed or uploaded.
+        // From here on the local data is this account's (no owner at all = pre-accounts data, adopted by the first).
+        owner.ensureOwner(uid)
         if (!store.hasSynced(uid)) firstSync(uid, allowPrompt)?.let { return@withLock it }
 
         // 1. Record local edits first, so a pulled record only wins if it's newer than them.
-        val diff = SyncEngine.diff(sources.flatMap { it.rows() }, stateDao.all().map { it.toDomain() }, clock())
+        val diff = SyncEngine.diff(sources.flatMap { it.rows() }, stateDao.all().map { it.toDomain() }, serverNow())
         stateDao.upsertAll(diff.newState.map(SyncStateEntity::from))
 
         // 2. Pull everything new.
@@ -172,6 +172,7 @@ class SyncRepository(
         val deferred = store.pending().toMutableList()
         while (true) {
             val page = ok(backend.syncPull(since), uid) { return@withLock it }
+            noteServerTime(page)
             if (stuck(page, since)) return@withLock SyncResult.Failed("server paging did not advance")
             applyAll(page.records, deferred)
             since = page.nextSince ?: since
@@ -184,17 +185,93 @@ class SyncRepository(
         // 3. Push what is still ours to push (a newer pulled copy replaced some diff rows).
         val outgoing = (diff.upserts + diff.tombstones).filter { stillCurrent(it) && sendable(it) }
         for (batch in outgoing.chunked(MAX_BATCH)) {
-            val result = ok(backend.syncPush(batch), uid) { return@withLock it }
-            val byId = batch.associateBy { it.id }
-            for (id in result.accepted) {
-                val r = byId[id] ?: continue
-                stateDao.markPushed(r.kind, r.id, SyncTime.parse(r.updatedAt) ?: continue, r.deleted)
-            }
-            // The server kept a copy at least as new as ours: it wins.
-            for (r in result.rejected) applyRecord(r, force = true)
+            pushBatch(batch, uid)?.let { return@withLock it }
         }
         SyncResult.Ok
     }
+
+    private fun serverNow() = clock() + serverOffsetMs
+
+    private fun noteServerTime(page: PullResult) {
+        SyncTime.parse(page.serverTime)?.let { serverOffsetMs = it - clock() }
+    }
+
+    /**
+     * Pushes one batch; null when done, else the sync's final result. The backend refuses a whole batch
+     * for one bad record (ruling R11), so: CLOCK_SKEW → re-stamp the batch on server time and retry once;
+     * VALIDATION_FAILED → drop the records it names (by index) and retry the rest, or, when it names none,
+     * bisect to find them, spending at most [MAX_SPLIT_PUSHES] extra pushes.
+     */
+    private suspend fun pushBatch(batch: List<SyncRecord>, uid: String): SyncResult? {
+        val parts = ArrayDeque(listOf(batch))
+        var restamped = false
+        var splits = 0
+        while (parts.isNotEmpty()) {
+            val part = parts.removeFirst()
+            if (part.isEmpty()) continue
+            val result = backend.syncPush(part)
+            if (auth.uid.value != uid) return SyncResult.Aborted
+            if (result is ApiResult.Ok) {
+                val byId = part.associateBy { it.id }
+                for (id in result.value.accepted) {
+                    val r = byId[id] ?: continue
+                    stateDao.markPushed(r.kind, r.id, SyncTime.parse(r.updatedAt) ?: continue, r.deleted)
+                }
+                // The server kept a copy at least as new as ours: it wins.
+                for (r in result.value.rejected) applyRecord(r, force = true)
+                continue
+            }
+            val bad = (result as? ApiResult.Unavailable)?.takeIf { it.badRequest != null }
+            when (bad?.cause) {
+                CLOCK_SKEW -> {
+                    if (restamped) return SyncResult.Failed(result.toString())
+                    restamped = true
+                    parts.addFirst(restamp(part))
+                }
+                VALIDATION_FAILED -> {
+                    if (++splits > MAX_SPLIT_PUSHES) return SyncResult.Failed("invalid records not found within the retry cap")
+                    val named = bad.badRequest!!.issuePaths.mapNotNull { recordIndex(it) }.filter { it in part.indices }.toSet()
+                    when {
+                        named.isNotEmpty() -> {
+                            named.forEach { drop(part[it]) }
+                            parts.addFirst(part.filterIndexed { i, _ -> i !in named })
+                        }
+                        part.size == 1 -> drop(part[0])
+                        else -> {
+                            parts.addFirst(part.subList(part.size / 2, part.size))
+                            parts.addFirst(part.subList(0, part.size / 2))
+                        }
+                    }
+                }
+                else -> return SyncResult.Failed(result.toString())
+            }
+        }
+        return null
+    }
+
+    /** Re-dates [records] to server-clock now, in sync_state too, so the push and markPushed agree. */
+    private suspend fun restamp(records: List<SyncRecord>): List<SyncRecord> {
+        val now = serverNow()
+        val stamp = SyncTime.format(now)
+        log("sync: ${records.size} record(s) dated in the future; re-stamped on server time")
+        return records.map { r ->
+            stateDao.find(r.kind, r.id)?.let { st ->
+                if (st.updatedAt == SyncTime.parse(r.updatedAt) && st.deleted == r.deleted) {
+                    stateDao.upsertAll(listOf(st.copy(updatedAt = now, pushed = false)))
+                }
+            }
+            r.copy(updatedAt = stamp)
+        }
+    }
+
+    /** The server will never take [r] as it is: mark it pushed so it stops blocking sync until it changes. Logs kind + id only. */
+    private suspend fun drop(r: SyncRecord) {
+        log("sync: dropped ${r.kind} ${r.id}: the server refused it (VALIDATION_FAILED)")
+        SyncTime.parse(r.updatedAt)?.let { stateDao.markPushed(r.kind, r.id, it, r.deleted) }
+    }
+
+    /** `records.3.payload.name` → 3. */
+    private fun recordIndex(path: String): Int? = RECORD_PATH.find(path)?.groupValues?.get(1)?.toIntOrNull()
 
     /**
      * First sync of this uid on this phone. Returns null to carry on with the normal sync, or a final result.
@@ -206,6 +283,7 @@ class SyncRepository(
     private suspend fun firstSync(uid: String, allowPrompt: Boolean): SyncResult? {
         fun List<PullResult>.hasLive() = any { p -> p.records.any { !it.deleted } }
         val pages = mutableListOf(ok(backend.syncPull(null), uid) { return it })
+        noteServerTime(pages[0])
         fun stuckAt(i: Int) = stuck(pages[i], if (i == 0) null else pages[i - 1].nextSince)
         if (stuckAt(0)) return SyncResult.Failed("server paging did not advance")
         while (!pages.hasLive() && pages.last().more) {
@@ -358,6 +436,8 @@ class SyncRepository(
             auth.signOut()
             wipeNow()
         }
+        runCatching { withTimeoutOrNull(AFTER_SIGN_OUT_TIMEOUT_MS) { afterSignOut() } }
+            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
     }
 
     /** At startup: completes a sign-out / delete (sign-out and wipe) that was interrupted. */
@@ -371,10 +451,9 @@ class SyncRepository(
         wipeNow()
     }
 
-    /** Clears everything, the pending flag included (it lives in the wiped sync prefs). */
+    /** Clears everything and clears the pending flag; leaves the wiped-owner sentinel. */
     private suspend fun wipeNow() {
-        wiper.wipeAll()
-        store.setWipePending(false)
+        owner.wipe()
     }
 
     /** Deletes the account on the server; only on success signs out and wipes (no final sync). */
@@ -391,5 +470,12 @@ class SyncRepository(
         const val MAX_BATCH = 500
         const val MAX_PAYLOAD_BYTES = 8 * 1024
         const val SIGN_OUT_SYNC_TIMEOUT_MS = 20_000L
+        const val AFTER_SIGN_OUT_TIMEOUT_MS = 5_000L
+        /** Most extra pushes spent finding records the server refuses as invalid, per batch. */
+        const val MAX_SPLIT_PUSHES = 32
+        private const val CLOCK_SKEW = "CLOCK_SKEW"
+        private const val VALIDATION_FAILED = "VALIDATION_FAILED"
+        // Android ICU: only a literal ] or } needs escaping; none here.
+        private val RECORD_PATH = Regex("^records\\.(\\d+)(?:\\.|$)")
     }
 }

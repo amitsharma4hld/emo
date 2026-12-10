@@ -516,7 +516,124 @@ class SyncRepositoryTest {
         assertTrue(repo().sync() is SyncResult.Failed)
         assertEquals(listOf("pull:null"), backend.calls)
     }
+
+    private fun timed(serverTime: String, vararg records: SyncRecord) =
+        ApiResult.Ok(PullResult(records.toList(), serverTime, more = false, nextSince = "c1"))
+    private fun skew() = ApiResult.Unavailable("CLOCK_SKEW", ApiResult.BadRequest(id = "a"))
+    private fun invalid(vararg paths: String) = ApiResult.Unavailable("VALIDATION_FAILED", ApiResult.BadRequest(issuePaths = paths.toList()))
+
+    @Test fun local_edits_are_stamped_on_the_server_clock_learned_from_the_last_pull() = runTest {
+        alreadySynced()
+        val r = repo()
+        backend.pages += timed("2026-12-10T09:50:00.000Z") // phone clock 10 min ahead of the server
+        r.sync()
+        source.rows["a"] = "edited"
+        backend.pushed.clear()
+        r.sync()
+        assertEquals(listOf("2026-12-10T09:50:00.000Z"), backend.pushed.map { it.updatedAt })
+        assertEquals(at("2026-12-10T09:50:00Z"), stateDao.rows["pet" to "a"]!!.updatedAt)
+    }
+
+    @Test fun clock_skew_restamps_the_batch_on_server_time_and_retries_once() = runTest {
+        alreadySynced()
+        source.rows["a"] = "mine"; source.rows["b"] = "too"
+        backend.pages += timed("2026-12-10T09:50:00.000Z")
+        var answers = 0
+        backend.pushAnswer = { batch -> if (answers++ == 0) skew() else ApiResult.Ok(PushResult(batch.map { it.id })) }
+        assertEquals(SyncResult.Ok, repo().sync())
+        assertEquals(listOf("pull:c0", "push:2", "push:2"), backend.calls)
+        assertEquals(List(2) { "2026-12-10T09:50:00.000Z" }, backend.pushed.drop(2).map { it.updatedAt })
+        for (id in listOf("a", "b")) {
+            val st = stateDao.rows["pet" to id]!!
+            assertEquals(at("2026-12-10T09:50:00Z"), st.updatedAt)
+            assertTrue(st.pushed)
+        }
+    }
+
+    @Test fun clock_skew_twice_fails_without_looping() = runTest {
+        alreadySynced()
+        source.rows["a"] = "mine"
+        backend.pushAnswer = { skew() }
+        assertTrue(repo().sync() is SyncResult.Failed)
+        assertEquals(listOf("pull:c0", "push:1", "push:1"), backend.calls)
+    }
+
+    @Test fun a_record_the_server_names_as_invalid_is_dropped_and_the_rest_retried() = runTest {
+        alreadySynced()
+        source.rows["a"] = "1"; source.rows["b"] = "2"; source.rows["c"] = "3"
+        var answers = 0
+        backend.pushAnswer = { batch -> if (answers++ == 0) invalid("records.1.payload.name") else ApiResult.Ok(PushResult(batch.map { it.id })) }
+        assertEquals(SyncResult.Ok, repo().sync())
+        assertEquals(listOf("pull:c0", "push:3", "push:2"), backend.calls)
+        assertEquals(listOf("a", "c"), backend.pushed.drop(3).map { it.id })
+        assertTrue(stateDao.rows["pet" to "b"]!!.pushed) // dropped: not sent again until it changes
+        assertTrue(logs.any { it.contains("pet b") && it.contains("VALIDATION_FAILED") })
+    }
+
+    @Test fun an_unnamed_invalid_record_is_found_by_bisecting() = runTest {
+        alreadySynced()
+        listOf("a", "b", "c", "d", "e").forEach { source.rows[it] = it }
+        backend.pushAnswer = { batch -> if (batch.any { it.id == "c" }) invalid() else ApiResult.Ok(PushResult(batch.map { it.id })) }
+        assertEquals(SyncResult.Ok, repo().sync())
+        val accepted = stateDao.rows.values.filter { it.pushed }.map { it.uuid }.toSet()
+        assertEquals(setOf("a", "b", "c", "d", "e"), accepted) // c marked pushed as dropped
+        assertFalse(backend.pushed.groupBy { it.id }.any { (id, sent) -> id != "c" && sent.size > 3 })
+        assertTrue(logs.any { it.contains("pet c") && it.contains("VALIDATION_FAILED") })
+        assertFalse(logs.any { it.contains("pet a") && it.contains("VALIDATION_FAILED") })
+    }
+
+    @Test fun bisecting_is_capped() = runTest {
+        alreadySynced()
+        repeat(200) { source.rows["id$it"] = "n$it" }
+        backend.pushAnswer = { invalid() }
+        assertTrue(repo().sync() is SyncResult.Failed)
+        assertTrue(backend.calls.count { it.startsWith("push") } <= SyncRepository.MAX_SPLIT_PUSHES + 1)
+    }
+
+    @Test fun sign_out_and_delete_run_the_messaging_clean_up_after_the_wipe() = runTest {
+        val order = mutableListOf<String>()
+        wipe.onWipe = { order += "wipe" }
+        val r = SyncRepository(auth, accountState, backend, stateDao, listOf(source), store, wipe, clock = { now }, log = {},
+            afterSignOut = { order += "fcm" })
+        alreadySynced()
+        r.signOutAnyway()
+        assertEquals(listOf("wipe", "fcm"), order)
+        auth.uid.value = "u1"; alreadySynced()
+        assertTrue(r.deleteAccount())
+        assertEquals(listOf("wipe", "fcm", "wipe", "fcm"), order)
+    }
+
+    @Test fun a_hanging_or_failing_messaging_clean_up_never_blocks_sign_out() = runTest {
+        val hang = SyncRepository(auth, accountState, backend, stateDao, listOf(source), store, wipe, clock = { now }, log = {},
+            afterSignOut = { kotlinx.coroutines.awaitCancellation() })
+        hang.signOutAnyway() // returns after the 5 s cap (virtual time)
+        assertEquals(1, auth.signedOut)
+        auth.uid.value = "u1"
+        val failing = SyncRepository(auth, accountState, backend, stateDao, listOf(source), store, wipe, clock = { now }, log = {},
+            afterSignOut = { throw IllegalStateException("no messaging") })
+        failing.signOutAnyway()
+        assertEquals(2, auth.signedOut)
+    }
+
+    @Test fun sign_out_leaves_the_wiped_sentinel_and_late_writes_are_not_adopted() = runTest {
+        alreadySynced()
+        source.rows["a"] = "mine"
+        repo().signOutAnyway()
+        assertEquals(SyncOwnerGuard.WIPED, store.ownerUid)
+        // The companion wrote a row after the wipe; the next account wipes it before syncing.
+        source.rows["late"] = "late write"
+        auth.uid.value = "u2"
+        accountState.value = AccountState.Active(me.copy(user = me.user.copy(uid = "u2")), offline = false)
+        var rowsAtWipe: Set<String>? = null
+        wipe.onWipe = { rowsAtWipe = source.rows.keys.toSet() }
+        repo().sync()
+        assertEquals(setOf("late"), rowsAtWipe)
+        assertEquals(listOf(false, true), wipe.wipes)
+        assertFalse("late" in source.rows)
+        assertEquals("u2", store.ownerUid)
+    }
 }
+
 
 /** In-memory ProactiveStateStore with the real defaults. */
 class MemProactiveState : com.amit.emopal.domain.ports.ProactiveStateStore {

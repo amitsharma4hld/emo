@@ -15,7 +15,9 @@ import com.amit.emopal.domain.ports.SignInResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -113,6 +115,9 @@ class AccountRepository(
     private val clock: () -> Long,
     private val debugBuild: Boolean,
     private val localLanguage: LocalLanguage,
+    private val ownerGuard: LocalOwnerGuard = LocalOwnerGuard.None,
+    private val moving: () -> Boolean = { false },
+    private val driveEnds: Flow<Unit> = emptyFlow(),
 ) : PurchaseAccount {
     private val _state = MutableStateFlow(initialState())
     override val state: StateFlow<AccountState> = _state.asStateFlow()
@@ -137,7 +142,13 @@ class AccountRepository(
                 first = false
                 // Separate job: a slow backend call must not stop later uid changes (sign-out) being seen.
                 if (uid != null) scope.launch { refresh() }
+                // Signed out by anyone (Firebase on its own included): never leave this account's data behind.
+                else if (auth.configured && !bypass) scope.launch { ownerGuard.onSignedOut() }
             }
+        }
+        scope.launch {
+            // A stale cache held only because the car was moving: the normal rule applies again.
+            driveEnds.collect { if ((_state.value as? AccountState.Active)?.offline == true) refresh(force = true) }
         }
     }
 
@@ -148,7 +159,9 @@ class AccountRepository(
         !auth.configured -> AccountState.NotConfigured
         uid == null -> AccountState.SignedOut
         store.isSuspended(uid) -> AccountState.Suspended
-        else -> nextState(uid, store.loadCached(), null, clock())
+        // Another account's data is still here: wait for refresh to wipe it before going Active.
+        else -> nextState(uid, store.loadCached(), null, clock(), moving())
+            .let { if (it is AccountState.Active && !ownerGuard.owns(uid)) AccountState.Checking else it }
     }
 
     /** Asks the backend who we are and updates [state]; safe to call any time. */
@@ -177,7 +190,12 @@ class AccountRepository(
         }
         // A persisted suspension holds until the backend says otherwise.
         val next = if (result !is ApiResult.Ok && store.isSuspended(uid)) AccountState.Suspended
-        else nextState(uid, store.loadCached(), result, now)
+        else nextState(uid, store.loadCached(), result, now, moving())
+        if (next is AccountState.Active) {
+            // Before this uid is Active anywhere: another account's leftovers are wiped first.
+            ownerGuard.ensureOwner(uid)
+            if (auth.uid.value != uid) return@withLock
+        }
         set(next)
         if (result is ApiResult.Ok) flushPendingLanguage(uid)
     }
@@ -190,7 +208,11 @@ class AccountRepository(
         // Signed out (or switched account) while the call was in flight: the answer is stale.
         if (auth.uid.value != uid) return@withLock ApiResult.Unavailable("account changed")
         when (result) {
-            is ApiResult.Ok -> applyMe(uid, result.value)
+            is ApiResult.Ok -> {
+                ownerGuard.ensureOwner(uid)
+                if (auth.uid.value != uid) return@withLock ApiResult.Unavailable("account changed")
+                applyMe(uid, result.value)
+            }
             is ApiResult.Suspended -> reportSuspended()
             else -> Unit
         }
@@ -241,6 +263,10 @@ class AccountRepository(
                 if (_state.value is AccountState.Active) set(AccountState.Active(result.value, offline = false))
             }
             is ApiResult.Suspended -> reportSuspended()
+            // The server refuses this value as sent (400): retrying it on every refresh would never succeed.
+            is ApiResult.Unavailable -> if (result.badRequest != null && store.pendingLanguage(uid) == pending) {
+                store.setPendingLanguage(uid, null)
+            }
             else -> Unit // offline / 401: stays pending for the next successful refresh
         }
     }
@@ -268,8 +294,6 @@ class AccountRepository(
     }
 
     suspend fun signIn(activity: Activity): SignInResult = auth.signInWithGoogle(activity)
-
-    suspend fun signOut() = auth.signOut()
 
     /** Debug builds only; release builds ignore it. */
     fun continueWithoutAccount() {

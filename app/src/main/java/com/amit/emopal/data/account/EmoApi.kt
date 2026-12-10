@@ -82,7 +82,8 @@ class EmoApi(baseUrl: String, http: OkHttpClient, private val auth: AuthSession)
                     ApiResult.Unavailable("bad response")
                 }
             }
-            val code = errorCode(text)
+            val problem = problem(text)
+            val code = problem?.code
             when {
                 status == 401 -> {
                     if (refreshed) return ApiResult.Unauthorized
@@ -91,6 +92,10 @@ class EmoApi(baseUrl: String, http: OkHttpClient, private val auth: AuthSession)
                 }
                 status == 403 && code == "ACCOUNT_SUSPENDED" -> return ApiResult.Suspended
                 status == 404 && code == "ACCOUNT_NOT_FOUND" -> return ApiResult.NotFound
+                status == 400 -> return ApiResult.Unavailable(
+                    code ?: "HTTP 400",
+                    ApiResult.BadRequest(problem?.id, problem?.issues.orEmpty().map { it.path }),
+                )
                 else -> return ApiResult.Unavailable(code ?: "HTTP $status")
             }
         }
@@ -127,8 +132,8 @@ class EmoApi(baseUrl: String, http: OkHttpClient, private val auth: AuthSession)
         }
     }
 
-    private fun errorCode(text: String): String? = try {
-        json.decodeFromString(ProblemBody.serializer(), text).code
+    private fun problem(text: String): ProblemBody? = try {
+        json.decodeFromString(ProblemBody.serializer(), text)
     } catch (e: Exception) {
         null
     }

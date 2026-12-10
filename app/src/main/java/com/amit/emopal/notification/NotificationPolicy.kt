@@ -1,5 +1,7 @@
 package com.amit.emopal.notification
 
+import com.amit.emopal.domain.account.AccountState
+
 /** Where a notification tap lands. Anything else just opens the app. */
 enum class NotificationLink(val value: String) {
     PLANS("plans"), SETTINGS("settings"), CABIN_MEMBERS("cabin_members");
@@ -18,6 +20,9 @@ data class NotificationContent(val title: String, val body: String, val link: No
 object NotificationPolicy {
     const val CHANNEL_DEFAULT = "emo_updates"
     const val CHANNEL_QUIET = "emo_updates_quiet"
+
+    /** Pushes are for the signed-in account only: anything but Active (signed out, suspended, checking) drops them. */
+    fun accepts(state: AccountState): Boolean = state is AccountState.Active
 
     /** Silent, low-importance channel while the car is moving; the normal one otherwise. */
     fun channelId(moving: Boolean) = if (moving) CHANNEL_QUIET else CHANNEL_DEFAULT

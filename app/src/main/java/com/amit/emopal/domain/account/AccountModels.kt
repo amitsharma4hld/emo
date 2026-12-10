@@ -31,8 +31,14 @@ sealed interface ApiResult<out T> {
     data object Suspended : ApiResult<Nothing>
     data object NotFound : ApiResult<Nothing>
     data object Unauthorized : ApiResult<Nothing>
-    /** [cause] is the backend `code` when present (e.g. PURCHASE_OWNED_BY_ANOTHER_ACCOUNT), else a short reason. */
-    data class Unavailable(val cause: String) : ApiResult<Nothing>
+    /**
+     * [cause] is the backend `code` when present (e.g. PURCHASE_OWNED_BY_ANOTHER_ACCOUNT), else a short reason.
+     * [badRequest] is set for a 400: the server refused this request as sent, so repeating it won't help.
+     */
+    data class Unavailable(val cause: String, val badRequest: BadRequest? = null) : ApiResult<Nothing>
+
+    /** A 400's details: the record `id` (CLOCK_SKEW) and the failing field paths (VALIDATION_FAILED, e.g. `records.3.payload.name`). */
+    data class BadRequest(val id: String? = null, val issuePaths: List<String> = emptyList())
 }
 
 /** One synced row on the wire; `payload` is `{}` for a tombstone. `updatedAt` is ISO-8601. */

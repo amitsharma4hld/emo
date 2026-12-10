@@ -12,6 +12,12 @@ import com.amit.emopal.domain.model.ConversationLanguage
 import com.amit.emopal.domain.ports.ProactiveStateStore
 import com.amit.emopal.data.account.PrefsAccountStore
 import com.amit.emopal.data.account.EmoApi
+import com.amit.emopal.data.sync.SyncOwnerGuard
+import com.amit.emopal.domain.event.DrivingEvent
+import com.amit.emopal.domain.event.DrivingEventBus
+import com.amit.emopal.notification.DrivingStatus
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -50,6 +56,9 @@ abstract class AccountModule {
             auth: AuthSession,
             api: EmoApi,
             proactiveState: ProactiveStateStore,
+            ownerGuard: SyncOwnerGuard,
+            drivingStatus: DrivingStatus,
+            bus: DrivingEventBus,
         ): AccountRepository = AccountRepository(
             auth = auth,
             backend = api,
@@ -61,6 +70,9 @@ abstract class AccountModule {
                 override fun get() = proactiveState.conversationLanguage()
                 override fun set(language: ConversationLanguage) = proactiveState.setConversationLanguage(language)
             },
+            ownerGuard = ownerGuard,
+            moving = { drivingStatus.moving },
+            driveEnds = bus.events.filter { it == DrivingEvent.DriveEnded }.map { },
         )
     }
 }
