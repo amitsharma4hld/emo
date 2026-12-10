@@ -6,6 +6,8 @@ import android.location.Geocoder
 import android.location.Location
 import android.location.LocationManager
 import com.amit.emopal.core.DispatcherProvider
+import com.amit.emopal.data.account.RegionStore
+import com.amit.emopal.domain.ports.Region
 import com.amit.emopal.domain.ports.RegionObserver
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.Locale
@@ -33,7 +35,8 @@ import kotlinx.coroutines.withContext
 @Singleton
 class GeocoderRegionObserver @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val dispatchers: DispatcherProvider
+    private val dispatchers: DispatcherProvider,
+    private val store: RegionStore,
 ) : RegionObserver {
 
     @SuppressLint("MissingPermission")
@@ -61,6 +64,8 @@ class GeocoderRegionObserver @Inject constructor(
         .distinctUntilChanged()
         .flowOn(dispatchers.io)
 
+    override fun lastRegion(): Region? = store.seen()
+
     private suspend fun localityOf(location: Location): String? = withContext(dispatchers.io) {
         if (!Geocoder.isPresent()) return@withContext null
         runCatching {
@@ -68,7 +73,12 @@ class GeocoderRegionObserver @Inject constructor(
             Geocoder(context, Locale.getDefault())
                 .getFromLocation(location.latitude, location.longitude, 1)
                 ?.firstOrNull()
-                ?.let { it.locality ?: it.subAdminArea ?: it.adminArea }
+                ?.let { address ->
+                    val state = address.adminArea?.trim().orEmpty()
+                    val city = (address.locality ?: address.subAdminArea)?.trim().orEmpty()
+                    if (state.isNotEmpty() && city.isNotEmpty()) store.setSeen(Region(state, city))
+                    address.locality ?: address.subAdminArea ?: address.adminArea
+                }
         }.getOrNull()
     }
 

@@ -19,6 +19,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalConfiguration
 import com.amit.emopal.core.isCoverScreen
+import com.amit.emopal.notification.NotificationLink
 import com.amit.emopal.presentation.cabinmembers.CabinMembersRoute
 import com.amit.emopal.presentation.home.CoverHomeRoute
 import com.amit.emopal.presentation.home.HomeRoute
@@ -45,6 +46,9 @@ class MainActivity : ComponentActivity() {
      *  way a cold start does — see [com.amit.emopal.service.ProactiveNudgeWorker]. */
     private var pendingOpener = mutableStateOf<String?>(null)
 
+    /** A notification tap's destination; applied once the account gate lets the app content show. */
+    private var pendingLink = mutableStateOf<NotificationLink?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
@@ -59,6 +63,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         pendingOpener.value = intent.getStringExtra(EXTRA_OPENER)
+        pendingLink.value = NotificationLink.fromValue(intent.getStringExtra(EXTRA_OPEN))
         com.amit.emopal.data.vehicle.DebugDriveOverride.set(intent.getStringExtra(EXTRA_DRIVE))
         setContent {
             EmoPalTheme {
@@ -96,6 +101,14 @@ class MainActivity : ComponentActivity() {
                     var showCabinMembers by remember { mutableStateOf(false) }
                     var showUsage by remember { mutableStateOf(false) }
                     var showPlans by remember { mutableStateOf(false) }
+                    val link by pendingLink
+                    LaunchedEffect(link) {
+                        val target = link ?: return@LaunchedEffect
+                        showPlans = target == NotificationLink.PLANS
+                        showSettings = target == NotificationLink.SETTINGS
+                        showCabinMembers = target == NotificationLink.CABIN_MEMBERS
+                        pendingLink.value = null
+                    }
                     when {
                         isCoverScreen -> CoverHomeRoute()
                         showPlans -> com.amit.emopal.presentation.plans.PlansRoute(onBack = { showPlans = false })
@@ -143,10 +156,13 @@ class MainActivity : ComponentActivity() {
         com.amit.emopal.data.vehicle.DebugDriveOverride.set(intent.getStringExtra(EXTRA_DRIVE))
         android.util.Log.d("MainActivity", "onNewIntent opener=${intent.getStringExtra(EXTRA_OPENER)} drive=${intent.getStringExtra(EXTRA_DRIVE)}")
         pendingOpener.value = intent.getStringExtra(EXTRA_OPENER)
+        pendingLink.value = NotificationLink.fromValue(intent.getStringExtra(EXTRA_OPEN))
     }
 
     companion object {
         const val EXTRA_OPENER = "opener"
+        /** A notification tap: one of plans | settings | cabin_members; anything else is ignored. */
+        const val EXTRA_OPEN = "open"
         /** Debug builds: "moving" / "parked" / "real" — see DebugDriveOverride. */
         const val EXTRA_DRIVE = "drive"
         const val ENTITLEMENT_REFRESH_INTERVAL_MS = 6 * 60 * 60 * 1000L

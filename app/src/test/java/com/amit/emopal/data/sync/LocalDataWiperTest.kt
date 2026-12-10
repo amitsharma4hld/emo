@@ -20,7 +20,8 @@ class LocalDataWiperTest {
     private fun wiper(): Pair<LocalDataWiper, List<File>> {
         val all = listOf(
             "account", "verified_purchases", "cabin_member_state", "proactive_state", "play_entitlements",
-            "debug_plan", "live_metrics", "usage_log", "sync", "turn_ledger", "plan_limits",
+            "debug_plan", "live_metrics", "usage_log", "sync", "region_report", "device_registration",
+            "turn_ledger", "plan_limits",
         )
         all.forEach { name -> prefs[name] = FakePrefs().apply { edit().putString("k", "v").apply() } }
         val dirs = listOf("cabin_members", "face_crops", "enroll_tmp").map { name ->
@@ -43,11 +44,13 @@ class LocalDataWiperTest {
         assertEquals(
             listOf(
                 "account", "verified_purchases", "cabin_member_state", "proactive_state", "play_entitlements",
-                "debug_plan", "live_metrics", "usage_log", "sync",
+                "debug_plan", "live_metrics", "usage_log", "sync", "region_report", "device_registration",
             ),
             LocalDataWiper.WIPED_PREFS,
         )
         for (name in LocalDataWiper.WIPED_PREFS) assertTrue("$name cleared", prefs[name]!!.all.isEmpty())
+        assertTrue(prefs["region_report"]!!.all.isEmpty())
+        assertTrue(prefs["device_registration"]!!.all.isEmpty())
         // Per-device usage counters and the non-personal plan limits cache stay (ruling R3).
         assertEquals("v", prefs["turn_ledger"]!!.getString("k", null))
         assertEquals("v", prefs["plan_limits"]!!.getString("k", null))

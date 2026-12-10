@@ -7,6 +7,10 @@ import com.amit.emopal.data.account.FirebaseBootstrap
 import com.amit.emopal.domain.billing.PlanLimitsSource
 import com.amit.emopal.domain.ports.Entitlements
 import com.amit.emopal.data.sync.SyncCoordinator
+import com.amit.emopal.data.account.DeviceRegistrar
+import com.amit.emopal.data.account.RegionReporter
+import com.amit.emopal.notification.DrivingStatus
+import com.amit.emopal.notification.EmoNotifications
 import com.amit.emopal.service.FillerRecordingWorker
 import com.amit.emopal.service.SyncWorker
 import com.google.firebase.FirebaseApp
@@ -28,6 +32,12 @@ class EmoPalApp : Application(), Configuration.Provider {
 
     @Inject lateinit var syncCoordinator: SyncCoordinator
 
+    @Inject lateinit var regionReporter: RegionReporter
+
+    @Inject lateinit var deviceRegistrar: DeviceRegistrar
+
+    @Inject lateinit var drivingStatus: DrivingStatus
+
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
@@ -42,6 +52,10 @@ class EmoPalApp : Application(), Configuration.Provider {
         appScope.launch { entitlements.refresh() }
         FillerRecordingWorker.enqueue(this)
         syncCoordinator.start(appScope)
+        EmoNotifications.createChannels(this)
+        drivingStatus.start(appScope)
+        regionReporter.start(appScope)
+        deviceRegistrar.start(appScope)
         SyncWorker.schedule(this)
     }
 

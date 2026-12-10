@@ -36,6 +36,7 @@ class LocalDataWiper(
         val WIPED_PREFS = listOf(
             "account", "verified_purchases", "cabin_member_state", "proactive_state", "play_entitlements",
             "debug_plan", "live_metrics", "usage_log", PrefsSyncStore.NAME,
+            "region_report", "device_registration",
         )
 
         /** The signed-in account's own state (or the Play account's): kept when wiping another account's leftovers. */

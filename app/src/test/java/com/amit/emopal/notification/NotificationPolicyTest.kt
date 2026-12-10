@@ -1,0 +1,37 @@
+package com.amit.emopal.notification
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class NotificationPolicyTest {
+    @Test fun channel_is_quiet_only_while_moving() {
+        assertEquals("emo_updates_quiet", NotificationPolicy.channelId(moving = true))
+        assertEquals("emo_updates", NotificationPolicy.channelId(moving = false))
+    }
+
+    @Test fun links_map_to_destinations_and_unknown_is_ignored() {
+        assertEquals(NotificationLink.PLANS, NotificationLink.fromValue("plans"))
+        assertEquals(NotificationLink.SETTINGS, NotificationLink.fromValue("settings"))
+        assertEquals(NotificationLink.CABIN_MEMBERS, NotificationLink.fromValue("cabin_members"))
+        assertNull(NotificationLink.fromValue("https://evil.example"))
+        assertNull(NotificationLink.fromValue("PLANS "))
+        assertNull(NotificationLink.fromValue(""))
+        assertNull(NotificationLink.fromValue(null))
+    }
+
+    @Test fun content_prefers_the_notification_payload_then_data() {
+        val c = NotificationPolicy.content(
+            notificationTitle = null, notificationBody = null,
+            data = mapOf("title" to "Hi", "body" to "There", "link" to "plans"),
+        )
+        assertEquals(NotificationContent("Hi", "There", NotificationLink.PLANS), c)
+        val d = NotificationPolicy.content("N", "B", mapOf("title" to "Hi", "link" to "nope"))
+        assertEquals(NotificationContent("N", "B", null), d)
+    }
+
+    @Test fun nothing_to_show_without_title_and_body() {
+        assertNull(NotificationPolicy.content(null, null, emptyMap()))
+        assertNull(NotificationPolicy.content("  ", "", mapOf("link" to "plans")))
+    }
+}

@@ -60,11 +60,13 @@ fun CabinMembersRoute(
     onBack: () -> Unit
 ) {
     val members by viewModel.members.collectAsStateWithLifecycle()
+    val needsFace by viewModel.needsFace.collectAsStateWithLifecycle()
     var enrollTarget by remember { mutableStateOf<EnrollTarget?>(null) }
 
     when (val target = enrollTarget) {
         null -> CabinMembersScreen(
             members = members,
+            needsFace = needsFace,
             onAddMember = { enrollTarget = EnrollTarget.NewMember },
             onAddSamples = { member -> enrollTarget = EnrollTarget.AddSamples(member) },
             onRename = viewModel::rename,
@@ -80,6 +82,7 @@ fun CabinMembersRoute(
 @Composable
 fun CabinMembersScreen(
     members: List<CabinMember>,
+    needsFace: Set<String> = emptySet(),
     onAddMember: () -> Unit,
     onAddSamples: (CabinMember) -> Unit,
     onRename: (CabinMember, String, String?) -> Unit,
@@ -137,6 +140,7 @@ fun CabinMembersScreen(
                 items(members, key = { it.id }) { member ->
                     MemberRow(
                         member = member,
+                        needsFace = member.id in needsFace,
                         onRename = { editing = member },
                         onAddSamples = { onAddSamples(member) },
                         onDelete = { confirmDelete = member }
@@ -148,7 +152,7 @@ fun CabinMembersScreen(
 }
 
 @Composable
-private fun MemberRow(member: CabinMember, onRename: () -> Unit, onAddSamples: () -> Unit, onDelete: () -> Unit) {
+private fun MemberRow(member: CabinMember, needsFace: Boolean, onRename: () -> Unit, onAddSamples: () -> Unit, onDelete: () -> Unit) {
     // Name and details get the full width; the actions sit underneath. With all three buttons
     // on the same row the name column was squeezed to a letter or two per line.
     Row(
@@ -166,6 +170,14 @@ private fun MemberRow(member: CabinMember, onRename: () -> Unit, onAddSamples: (
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1
             )
+            if (needsFace) {
+                Text(
+                    "Face not on this phone — Register face",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                TextButton(onClick = onAddSamples) { Text("Register face") }
+            }
             Row {
                 TextButton(onClick = onAddSamples) { Text("Add photo") }
                 TextButton(onClick = onRename) { Text("Rename") }

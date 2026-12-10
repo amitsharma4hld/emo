@@ -186,7 +186,13 @@ interface NavigationLauncher {
  */
 interface RegionObserver {
     fun observe(): Flow<String>
+
+    /** The last (state, city) seen while driving, kept across restarts; null before the first fix. Text only, never coordinates. */
+    fun lastRegion(): Region?
 }
+
+/** What the backend learns about where the driver is: a state and a city name, nothing finer. */
+data class Region(val state: String, val city: String)
 
 /**
  * "Remind me in twenty minutes." Survives the app being swiped away: the reminder fires as a
