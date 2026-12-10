@@ -3,6 +3,8 @@ package com.amit.emopal.data.billing
 import android.content.Context
 import android.content.SharedPreferences
 import com.amit.emopal.core.Clock
+import com.amit.emopal.data.account.AccountRepository
+import com.amit.emopal.domain.account.AccountState
 import com.amit.emopal.data.ai.GeminiClient
 import com.amit.emopal.domain.billing.Plan
 import com.amit.emopal.domain.billing.PlanDefaults
@@ -31,12 +33,18 @@ import kotlinx.serialization.json.jsonPrimitive
 class RemotePlanLimits(
     private val prefs: SharedPreferences,
     private val clock: Clock,
+    /** The signed-in account's plan and its server-sent limits (flat [PlanLimits] fields); null when not Active. */
+    private val accountLimits: () -> Pair<Plan, JsonObject>? = { null },
     private val fetch: suspend () -> String?
 ) : PlanLimitsSource {
 
     @Inject
-    constructor(@ApplicationContext context: Context, clock: Clock, gemini: GeminiClient) : this(
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE), clock, gemini::fetchPlanLimits
+    constructor(
+        @ApplicationContext context: Context, clock: Clock, gemini: GeminiClient, account: AccountRepository
+    ) : this(
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE), clock,
+        { (account.state.value as? AccountState.Active)?.let { Plan.fromServer(it.me.plan) to it.me.limits } },
+        gemini::fetchPlanLimits
     )
 
     @Volatile
@@ -44,7 +52,8 @@ class RemotePlanLimits(
 
     override fun limits(plan: Plan): PlanLimits {
         val base = PlanDefaults.of(plan)
-        val o = overrides[plan.name] as? JsonObject ?: return base
+        val mine = accountLimits()?.takeIf { it.first == plan && it.second.isNotEmpty() }?.second
+        val o = mine ?: overrides[plan.name] as? JsonObject ?: return base
         return PlanLimits(
             dailyTurns = o.int("dailyTurns") ?: base.dailyTurns,
             liveTurnsPerDay = o.int("liveTurnsPerDay") ?: base.liveTurnsPerDay,
@@ -59,6 +68,8 @@ class RemotePlanLimits(
     }
 
     override suspend fun refresh() {
+        // The account's own limits came with /v1/me; the public table is for signed-out / bypass builds.
+        if (accountLimits()?.second?.isNotEmpty() == true) return
         val now = clock.now()
         val last = prefs.getString(KEY_FETCHED_AT, null)?.toLongOrNull() ?: 0L
         if (now - last in 0 until REFRESH_INTERVAL_MS) return

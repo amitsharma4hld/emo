@@ -2,7 +2,9 @@ package com.amit.emopal.domain.ports
 
 import android.app.Activity
 import com.amit.emopal.domain.billing.Plan
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.emptyFlow
 
 /** A purchasable plan. [formattedPrice] is Play's own string for the user's locale. */
 data class PlanOffer(val plan: Plan, val yearly: Boolean, val formattedPrice: String, val offerToken: String)
@@ -13,6 +15,9 @@ enum class PurchaseLaunch { OPENED, CANCELLED, FAILED }
 /** The plan the user is on right now. */
 interface Entitlements {
     val plan: StateFlow<Plan>
+
+    /** One-shot messages about a purchase (e.g. it belongs to another account); the Plans screen shows them. */
+    val purchaseMessages: Flow<String> get() = emptyFlow()
 
     /** Whether the current paid plan is billed yearly; null when not known (or on Free). */
     val billedYearly: Boolean? get() = null

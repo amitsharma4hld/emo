@@ -39,6 +39,14 @@ class AccountRepositoryTest {
             patches += patch
             return patchAnswer
         }
+        var verifyAnswer: ApiResult<Me> = ApiResult.Unavailable("io")
+        val verified = mutableListOf<String>()
+        var onVerify: () -> Unit = {}
+        override suspend fun verifyPurchase(token: String): ApiResult<Me> {
+            verified += token
+            onVerify()
+            return verifyAnswer
+        }
         override suspend fun signIn(): ApiResult<Me> {
             calls++
             return if (answers.size > 1) answers.removeFirst() else answers.first()
@@ -184,6 +192,7 @@ class AccountRepositoryTest {
         val backend = object : AccountBackend {
             override suspend fun signIn(): ApiResult<Me> { gate.await(); return ApiResult.Suspended }
             override suspend fun updateProfile(patch: ProfilePatch): ApiResult<Me> = ApiResult.Unavailable("x")
+            override suspend fun verifyPurchase(token: String): ApiResult<Me> = ApiResult.Unavailable("x")
         }
         val store = MemoryStore()
         val auth = FakeAuth()
@@ -318,5 +327,30 @@ class AccountRepositoryTest {
         runCurrent()
         r.syncLanguageFromSettings(ConversationLanguage.ENGLISH_INDIA)
         assertEquals(0, backend.patches.size)
+    }
+
+    @Test fun verifiedPurchaseUpdatesStateAndCache() = runTest(StandardTestDispatcher()) {
+        val store = MemoryStore()
+        val backend = FakeBackend(ArrayDeque(listOf(ApiResult.Ok(me()))))
+        val r = repo(FakeAuth(), backend, store)
+        runCurrent()
+        val pro = me().copy(plan = "PRO")
+        backend.verifyAnswer = ApiResult.Ok(pro)
+        r.verifyPurchase("tok")
+        assertEquals(AccountState.Active(pro, offline = false), r.state.value)
+        assertEquals(pro, store.cached?.me)
+    }
+
+    @Test fun verifyAnswerIsDroppedWhenTheAccountChangedMidCall() = runTest(StandardTestDispatcher()) {
+        val store = MemoryStore()
+        val auth = FakeAuth()
+        val backend = FakeBackend(ArrayDeque(listOf(ApiResult.Ok(me()))))
+        val r = repo(auth, backend, store)
+        runCurrent()
+        backend.verifyAnswer = ApiResult.Ok(me().copy(plan = "PRO"))
+        backend.onVerify = { auth.uid.value = "u2" }
+        r.verifyPurchase("tok")
+        assertEquals(me(), store.cached?.me)
+        assertTrue(r.state.value !is AccountState.Active || (r.state.value as AccountState.Active).me.plan != "PRO")
     }
 }

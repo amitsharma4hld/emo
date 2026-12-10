@@ -37,7 +37,7 @@ class EmoApi(baseUrl: String, http: OkHttpClient, private val auth: AuthSession)
 
     suspend fun deleteAccount(): ApiResult<Unit> = call("DELETE", "/v1/me", null, null)
 
-    suspend fun verifyPurchase(token: String): ApiResult<Me> =
+    override suspend fun verifyPurchase(token: String): ApiResult<Me> =
         call("POST", "/v1/subscriptions/verify", json.encodeToString(VerifyBody.serializer(), VerifyBody(token)), Me.serializer())
 
     suspend fun syncPush(records: List<SyncRecord>): ApiResult<PushResult> =

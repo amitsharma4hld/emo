@@ -103,4 +103,16 @@ class RemotePlanLimitsTest {
         first.set(null)
         assertEquals(null, DebugPlanOverride(prefs).override.value)
     }
+
+    @Test
+    fun `an active account's own limits win and skip the public fetch`() = runBlocking {
+        body = """{"PLUS":{"dailyTurns":1}}"""
+        val mine = kotlinx.serialization.json.Json.parseToJsonElement(
+            """{"dailyTurns":77,"cabinMembers":2147483647}""").let { it as kotlinx.serialization.json.JsonObject }
+        val s = RemotePlanLimits(prefs, clock, { Plan.PRO to mine }) { calls++; body }
+        s.refresh()
+        assertEquals(0, calls)
+        assertEquals(PlanDefaults.of(Plan.PRO).copy(dailyTurns = 77, cabinMembers = Int.MAX_VALUE), s.limits(Plan.PRO))
+        assertEquals(PlanDefaults.of(Plan.PLUS), s.limits(Plan.PLUS))
+    }
 }

@@ -1,6 +1,13 @@
 package com.amit.emopal.domain.billing
 
-enum class Plan { FREE, PLUS, PRO, MAX }
+enum class Plan {
+    FREE, PLUS, PRO, MAX;
+
+    companion object {
+        /** The backend's plan string ("FREE", "PLUS", "PRO", "MAX"); anything unknown is FREE. */
+        fun fromServer(value: String?): Plan = entries.firstOrNull { it.name.equals(value, ignoreCase = true) } ?: FREE
+    }
+}
 
 /** What a plan allows. [Int.MAX_VALUE] means unlimited. */
 data class PlanLimits(

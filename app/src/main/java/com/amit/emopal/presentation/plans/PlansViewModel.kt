@@ -71,6 +71,7 @@ class PlansViewModel @Inject constructor(
 
     init {
         viewModelScope.launch { offers.value = entitlements.products() }
+        viewModelScope.launch { entitlements.purchaseMessages.collect { notice.value = it } }
     }
 
     fun setYearly(value: Boolean) { yearly.value = value }

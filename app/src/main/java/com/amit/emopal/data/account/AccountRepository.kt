@@ -27,6 +27,14 @@ import kotlinx.serialization.json.Json
 interface AccountBackend {
     suspend fun signIn(): ApiResult<Me>
     suspend fun updateProfile(patch: ProfilePatch): ApiResult<Me>
+    suspend fun verifyPurchase(token: String): ApiResult<Me>
+}
+
+/** What the plan layer needs from the account: its state, a refresh, and purchase verification. */
+interface PurchaseAccount {
+    val state: StateFlow<AccountState>
+    suspend fun refresh(force: Boolean = false)
+    suspend fun verifyPurchase(token: String): ApiResult<Me>
 }
 
 /** The on-device conversation language (the existing ProactiveStateStore setting). */
@@ -104,9 +112,9 @@ class AccountRepository(
     private val clock: () -> Long,
     private val debugBuild: Boolean,
     private val localLanguage: LocalLanguage,
-) {
+) : PurchaseAccount {
     private val _state = MutableStateFlow(initialState())
-    val state: StateFlow<AccountState> = _state.asStateFlow()
+    override val state: StateFlow<AccountState> = _state.asStateFlow()
 
     private val _needsLanguageChoice = MutableStateFlow(computeNeedsLanguage(_state.value))
     /** True while the first-run language popup is due: Active, no server language, never asked. */
@@ -143,7 +151,7 @@ class AccountRepository(
     }
 
     /** Asks the backend who we are and updates [state]; safe to call any time. */
-    suspend fun refresh(force: Boolean = false) = lock.withLock {
+    override suspend fun refresh(force: Boolean) = lock.withLock {
         val uid = auth.uid.value ?: return@withLock set(startFor(null))
         if (!auth.configured || bypass) return@withLock
         // Cold start fires this from several places at once; one answer per 10 s is enough.
@@ -171,6 +179,28 @@ class AccountRepository(
         else nextState(uid, store.loadCached(), result, now)
         set(next)
         if (result is ApiResult.Ok) flushPendingLanguage(uid)
+    }
+
+    /** Sends a Play purchase token for verification; an Ok answer (the new plan) becomes the account state. */
+    override suspend fun verifyPurchase(token: String): ApiResult<Me> = lock.withLock {
+        val uid = auth.uid.value ?: return@withLock ApiResult.Unauthorized
+        if (!auth.configured || bypass) return@withLock ApiResult.Unavailable("no account")
+        val result = backend.verifyPurchase(token)
+        // Signed out (or switched account) while the call was in flight: the answer is stale.
+        if (auth.uid.value != uid) return@withLock ApiResult.Unavailable("account changed")
+        when (result) {
+            is ApiResult.Ok -> applyMe(uid, result.value)
+            is ApiResult.Suspended -> reportSuspended()
+            else -> Unit
+        }
+        result
+    }
+
+    /** A fresh `/v1/me` answer for [uid] from a call other than refresh: cache it and make it the state. */
+    private fun applyMe(uid: String, me: Me) {
+        store.saveCached(CachedMe(uid, me, clock()))
+        store.setSuspended(uid, false)
+        set(AccountState.Active(me, offline = false))
     }
 
     /** First-run popup answer: saved on the device now, sent to the account (queued if offline). */

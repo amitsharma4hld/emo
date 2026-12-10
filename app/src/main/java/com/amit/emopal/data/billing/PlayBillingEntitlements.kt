@@ -49,7 +49,7 @@ import kotlinx.coroutines.withContext
 class PlayBillingEntitlements @Inject constructor(
     @ApplicationContext private val context: Context,
     private val debugOverride: DebugPlanOverride
-) : Entitlements {
+) : PlaySource {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val prefs: SharedPreferences = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -58,6 +58,10 @@ class PlayBillingEntitlements @Inject constructor(
 
     /** Cold start: the last plan Play granted, until a refresh answers (the 72 h grace is for failed ones). */
     private val playPlan = MutableStateFlow(initialPlan(cachedPlan()))
+
+    private val _purchasedTokens = MutableStateFlow<List<String>>(emptyList())
+    /** Tokens of the PURCHASED subscriptions Play reported last; the backend verifies them. */
+    override val purchasedTokens: StateFlow<List<String>> = _purchasedTokens
 
     /** The offer whose purchase sheet is open, to remember its billing period once bought. */
     @Volatile private var pendingOffer: PlanOffer? = null
@@ -94,6 +98,9 @@ class PlayBillingEntitlements @Inject constructor(
             val plan = planFor(subs, null, null, now, refreshFailed = false)
             prefs.edit().putString(KEY_PLAN, plan.name).putLong(KEY_AT, now).apply()
             playPlan.value = plan
+            _purchasedTokens.value = subs
+                .filter { it.state == Purchase.PurchaseState.PURCHASED && it.productId in PRODUCT_PLAN && it.token.isNotEmpty() }
+                .map { it.token }.distinct()
         }
     }
 
