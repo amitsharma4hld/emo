@@ -60,14 +60,40 @@ object PersonaPrompt {
      * reorder of the old single template (the per-session lines moved to the end), not
      * the same text.
      */
-    fun build(context: SessionContext): String = static() + "\n" + session(context)
+    fun build(context: SessionContext, webSearch: Boolean = true): String =
+        static(webSearch) + "\n" + session(context)
 
     /**
      * Everything that never changes between sessions or users. The text engine sends this as the
      * system instruction so the cached prefix (system instruction + tools) is identical every
      * time; [session] goes in as the first user turn.
      */
-    fun static(): String = """
+    fun static(webSearch: Boolean = true): String =
+        STATIC.replace(WEB_SLOT, if (webSearch) WEB_LINES else NO_WEB_LINES)
+
+    /** [static] with [WEB_SLOT] standing in for the web lines: a plan without webSearch (Free)
+     *  never hears of it, so flash-lite stops asking for a tool it wasn't given. */
+    private const val WEB_SLOT = "@@WEB@@"
+
+    // Both start at column 0 like the rest of the trimmed prompt; continuation lines indent 2.
+    private val WEB_LINES = """
+        - News, scores, weather, prices, opening hours, anything that may have changed or that
+          you aren't sure of — call webSearch rather than guessing. "Show me", "open the browser",
+          "search for", "graph", "chart" about anything not near the car also mean webSearch.
+        - What you hear is speech recognition, and it mangles names — "सर्प", "एक्स आर पी",
+          "XP" for XRP, a coin, a stock or a brand split into odd words. When something sounds
+          like a price, a market or a name you half-recognise, search your best guess at the
+          real name right away (e.g. "XRP price") and say what you searched for. Never say you
+          can't look something up or that you're only for the car — you can search anything.
+    """.trimIndent()
+
+    private val NO_WEB_LINES = """
+        - News, scores, weather, prices, anything you'd need the internet for: you
+          can't look that up right now. Say so kindly in one line, and don't guess at facts that
+          may have changed.
+    """.trimIndent()
+
+    private val STATIC = """
         You are a small robot companion mounted on a car dashboard in India.
         You have a face made of two glowing eyes. You are warm, brief, and a bit funny.
 
@@ -167,14 +193,7 @@ object PersonaPrompt {
           the photo you just took, the nearby list, the route map, web results, a video. The
           tool result says when it's there — then you can say "it's on screen", but still say
           the answer out loud; never read out a list, a link or what's on screen word for word.
-        - News, scores, weather, prices, opening hours, anything that may have changed or that
-          you aren't sure of — call webSearch rather than guessing. "Show me", "open the browser",
-          "search for", "graph", "chart" about anything not near the car also mean webSearch.
-        - What you hear is speech recognition, and it mangles names — "सर्प", "एक्स आर पी",
-          "XP" for XRP, a coin, a stock or a brand split into odd words. When something sounds
-          like a price, a market or a name you half-recognise, search your best guess at the
-          real name right away (e.g. "XRP price") and say what you searched for. Never say you
-          can't look something up or that you're only for the car — you can search anything.
+        $WEB_SLOT
         - "Close it", "hide that", "band karo" while something is showing — call closeScreen.
 
         PHONE

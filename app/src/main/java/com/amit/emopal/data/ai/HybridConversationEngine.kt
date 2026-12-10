@@ -98,7 +98,7 @@ class HybridConversationEngine @Inject constructor(
         val limits = planLimits.limits(plan)
         val chain = if (limits.priority) GeminiClient.PRIORITY_CHAIN else GeminiClient.LITE_CHAIN
         val chat = gemini.startChat(
-            systemInstruction = PersonaPrompt.static(),
+            systemInstruction = PersonaPrompt.static(webSearch = limits.allTools),
             tools = listOf(PetTools.toolFor(limits)),
             policy = TURN_POLICY,
             caller = "hybrid-lite",
@@ -113,7 +113,9 @@ class HybridConversationEngine @Inject constructor(
         if (!fillers.isComplete()) background.launch { fillers.ensureRecorded() }
         audioFocus.request()
         val route = audioRoute.enter()
-        val instruction = PersonaPrompt.build(context) + GeminiLiveConversationEngine.LIVE_VOICE_NOTES
+        // Same plan-trimmed prompt as the lite chat: no webSearch talk where it isn't declared.
+        val instruction = PersonaPrompt.build(context, webSearch = limits.allTools) +
+            GeminiLiveConversationEngine.LIVE_VOICE_NOTES
         val session = HybridSession(
             chat, context, plan, limits, chain.first(), route.label,
             driving = context.driving is DrivingState.Moving,
