@@ -467,7 +467,7 @@ class LiveVoiceSession(
         const val TOOL_TIMEOUT_MS = 15_000L
         private const val POLL_MS = 20L
 
-        private val TAGS = Regex("""\[[^\]\n]*]|<[^>\n]*>|\{[^}\n]*}""")
+        private val TAGS = Regex("""\[[^\]\n]*\]|<[^>\n]*>|\{[^\}\n]*\}""") // every ] and } escaped: Android ICU rejects bare ones
         /** Emoji and other pictographs (🧠, ✨), skin-tone modifiers, variation selector 16. */
         private val SYMBOLS = Regex("""[\p{So}\x{1F3FB}-\x{1F3FF}\x{FE0F}]""")
         private val SPACES = Regex("""\s{2,}""")
