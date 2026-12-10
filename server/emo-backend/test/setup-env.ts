@@ -8,5 +8,6 @@ Object.assign(process.env, {
   BQ_PROJECT: 'emo-test',
   BQ_DATASET: 'emo_test',
   BQ_TABLE: 'usage_test',
+  RTDN_SERVICE_ACCOUNT_EMAIL: 'pubsub-push@emo-test.iam.gserviceaccount.com',
 });
 delete process.env.DATABASE_URL_UNPOOLED;

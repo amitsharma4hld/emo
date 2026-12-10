@@ -198,6 +198,20 @@ describe('Play verification and RTDN', () => {
       expect((await me('u1')).plan).toBe('FREE');
     });
 
+    it('a voided purchase asks Play, stores what it returns, but forces REVOKED', async () => {
+      await signUp('u1');
+      play.set('t1');
+      await verify('u1', 't1');
+      const later = new Date(Date.now() + 90 * 86_400_000);
+      Object.assign(play.subs.get('t1')!, { state: 'ACTIVE', expiresAt: later, autoRenewing: false });
+      const res = await push({ voidedPurchaseNotification: { purchaseToken: 't1', orderId: 'o' } });
+      expect(res.statusCode).toBe(204);
+      const row = (await pool.query('SELECT state, expires_at, auto_renewing FROM emo.subscriptions')).rows[0];
+      expect(row.state).toBe('REVOKED');
+      expect(row.auto_renewing).toBe(false);
+      expect((row.expires_at as Date).getTime()).toBe(later.getTime());
+    });
+
     it('an unknown token returns 204 and stores nothing', async () => {
       play.set('stranger');
       const res = await push(subscriptionMessage(4, 'stranger'));

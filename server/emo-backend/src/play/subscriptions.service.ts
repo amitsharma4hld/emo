@@ -76,16 +76,16 @@ export class SubscriptionsService {
   async refresh(purchaseToken: string, opts: { voided: boolean }): Promise<void> {
     const [row] = await this.db.select().from(subscriptions).where(eq(subscriptions.purchaseToken, purchaseToken));
     if (!row) return;
-    if (opts.voided) {
-      await this.db.update(subscriptions).set({ state: 'REVOKED', updatedAt: sql`now()` }).where(eq(subscriptions.id, row.id));
-      return;
-    }
     let sub: PlaySubscription;
     try {
       sub = await this.play.getSubscription(purchaseToken);
     } catch (err) {
       if (err instanceof InvalidPurchaseError) {
-        this.logger.warn(`Play no longer knows a stored purchase (row ${row.id}); leaving it as is.`);
+        if (opts.voided) {
+          await this.db.update(subscriptions).set({ state: 'REVOKED', updatedAt: sql`now()` }).where(eq(subscriptions.id, row.id));
+        } else {
+          this.logger.warn(`Play no longer knows a stored purchase (row ${row.id}); leaving it as is.`);
+        }
         return;
       }
       throw err; // Play outage: a 5xx makes Pub/Sub redeliver
@@ -95,7 +95,8 @@ export class SubscriptionsService {
       .set({
         productId: sub.productId,
         basePlanId: sub.basePlanId,
-        state: sub.state,
+        // A refund can still read ACTIVE for a while; a voided purchase is revoked regardless.
+        state: opts.voided ? 'REVOKED' : sub.state,
         expiresAt: sub.expiresAt,
         autoRenewing: sub.autoRenewing,
         updatedAt: sql`now()`,
