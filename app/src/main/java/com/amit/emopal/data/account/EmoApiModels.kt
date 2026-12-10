@@ -2,7 +2,6 @@ package com.amit.emopal.data.account
 
 import com.amit.emopal.domain.account.SyncRecord
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.JsonObject
 
 @Serializable
 data class PushResult(val accepted: List<String>, val rejected: List<SyncRecord> = emptyList())

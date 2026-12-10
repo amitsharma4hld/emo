@@ -28,6 +28,8 @@ sealed interface Apply {
     data class Upsert(val record: SyncRecord) : Apply
     data class Delete(val record: SyncRecord) : Apply
     data object Ignore : Apply
+    /** The remote `updatedAt` could not be parsed. */
+    data object Invalid : Apply
 }
 
 object SyncEngine {
@@ -42,15 +44,27 @@ object SyncEngine {
         val seen = HashSet<Pair<String, String>>()
         for (row in local) {
             val key = row.kind to row.uuid
-            seen += key
+            if (!seen.add(key)) continue // two rows, one uuid: keep the first
             val hash = payloadHash(row.payload)
             val old = byKey[key]
-            if (old != null && !old.deleted && old.hash == hash) continue
+            if (old != null && !old.deleted && old.hash == hash) {
+                if (!old.pushed) {
+                    upserts += SyncRecord(row.kind, row.uuid, row.payload, SyncTime.format(old.updatedAt), false)
+                }
+                if (old.localKey != row.localKey) newState += old.copy(localKey = row.localKey)
+                continue
+            }
             upserts += SyncRecord(row.kind, row.uuid, row.payload, stamp, false)
             newState += SyncState(row.kind, row.uuid, row.localKey, hash, now, deleted = false, pushed = false)
         }
         for (old in state) {
-            if (old.deleted || (old.kind to old.uuid) in seen) continue
+            if ((old.kind to old.uuid) in seen) continue
+            if (old.deleted) {
+                if (!old.pushed) {
+                    tombstones += SyncRecord(old.kind, old.uuid, EMPTY, SyncTime.format(old.updatedAt), true)
+                }
+                continue
+            }
             tombstones += SyncRecord(old.kind, old.uuid, EMPTY, stamp, true)
             newState += old.copy(updatedAt = now, deleted = true, pushed = false)
         }
@@ -59,17 +73,23 @@ object SyncEngine {
 
     /** Strictly newer remote wins (instants, so offsets and micros are fine); otherwise ignore. */
     fun applyPulled(remote: SyncRecord, state: SyncState?): Apply {
-        val remoteAt = SyncTime.parse(remote.updatedAt) ?: return Apply.Ignore
+        val remoteAt = SyncTime.parse(remote.updatedAt) ?: return Apply.Invalid
         if (state != null && remoteAt <= state.updatedAt) return Apply.Ignore
         return if (remote.deleted) Apply.Delete(remote) else Apply.Upsert(remote)
     }
+
+    /** The sync_state row to store after applying a pulled record locally (already on the server). */
+    fun stateAfterApply(remote: SyncRecord, localKey: String): SyncState = SyncState(
+        remote.kind, remote.id, localKey, payloadHash(remote.payload),
+        SyncTime.parse(remote.updatedAt) ?: 0L, remote.deleted, pushed = true,
+    )
 
     /** SHA-256 hex of the canonical JSON (keys sorted recursively), so key order never matters. */
     fun payloadHash(payload: JsonObject): String {
         val sb = StringBuilder()
         canonical(payload, sb)
         return MessageDigest.getInstance("SHA-256").digest(sb.toString().toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it) }
+            .joinToString("") { String.format(java.util.Locale.ROOT, "%02x", it) }
     }
 
     private fun canonical(e: JsonElement, sb: StringBuilder) {

@@ -123,4 +123,68 @@ class SyncEngineTest {
         assertTrue(Regex("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$").matches(SyncTime.format(t0)))
         assertEquals("2026-08-10T10:00:00.123Z", SyncTime.format(t0))
     }
+
+    // ---- fix round 1 ----
+    @Test fun formatIsAsciiUnderNonLatinLocale() {
+        val old = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale.forLanguageTag("mr"))
+            val s = SyncTime.format(t0)
+            assertTrue(s.all { it.code < 128 })
+            assertEquals("2026-08-10T10:00:00.123Z", s)
+            assertEquals(t0, SyncTime.parse(s))
+            assertTrue(SyncEngine.payloadHash(pet("a").payload).all { it.code < 128 })
+        } finally { java.util.Locale.setDefault(old) }
+    }
+
+    @Test fun unpushedUnchangedRowIsReemittedWithStoredTime() {
+        val row = pet("Bruno")
+        val st = state(row, at = 5000).copy(pushed = false)
+        val d = SyncEngine.diff(listOf(row), listOf(st), t0)
+        assertEquals(1, d.upserts.size)
+        assertEquals(SyncTime.format(5000), d.upserts[0].updatedAt)
+        assertTrue(d.newState.isEmpty())
+    }
+
+    @Test fun unpushedTombstoneIsReemittedWithStoredTime() {
+        val st = state(pet("Bruno"), at = 5000, deleted = true).copy(pushed = false)
+        val d = SyncEngine.diff(emptyList(), listOf(st), t0)
+        assertEquals(1, d.tombstones.size)
+        assertEquals(SyncTime.format(5000), d.tombstones[0].updatedAt)
+        assertEquals(JsonObject(emptyMap()), d.tombstones[0].payload)
+        assertTrue(d.newState.isEmpty())
+    }
+
+    @Test fun staleLocalKeyIsRefreshedWithoutUpsert() {
+        val row = pet("Bruno")
+        val st = state(row).copy(localKey = "old")
+        val d = SyncEngine.diff(listOf(row), listOf(st), t0)
+        assertTrue(d.upserts.isEmpty())
+        assertEquals(listOf(st.copy(localKey = "1")), d.newState)
+    }
+
+    @Test fun duplicateUuidKeepsFirst() {
+        val a = pet("A"); val b = pet("B")
+        val d = SyncEngine.diff(listOf(a, b), emptyList(), t0)
+        assertEquals(1, d.upserts.size)
+        assertEquals(a.payload, d.upserts[0].payload)
+    }
+
+    @Test fun unparseableRemoteIsInvalid() {
+        assertEquals(Apply.Invalid, SyncEngine.applyPulled(remote("nope"), null))
+    }
+
+    @Test fun parserAcceptsLowercaseAndHourOnlyOffset() {
+        assertEquals(SyncTime.parse("2026-12-10T10:00:00Z"), SyncTime.parse("2026-12-10t10:00:00z"))
+        assertEquals(SyncTime.parse("2026-12-10T04:30:00Z"), SyncTime.parse("2026-12-10T10:00:00+05:30"))
+        assertEquals(SyncTime.parse("2026-12-10T05:00:00Z"), SyncTime.parse("2026-12-10T10:00:00+05"))
+    }
+
+    @Test fun stateAfterApply() {
+        val r = remote("2026-12-10T10:00:00.000+05:30")
+        val st = SyncEngine.stateAfterApply(r, "7")
+        assertEquals(SyncState("pet", "u1", "7", SyncEngine.payloadHash(r.payload), SyncTime.parse(r.updatedAt)!!, false, true), st)
+        val t = SyncEngine.stateAfterApply(remote("2026-12-10T10:00:00Z", deleted = true), "7")
+        assertTrue(t.deleted && t.pushed)
+    }
 }
