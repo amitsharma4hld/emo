@@ -45,6 +45,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -88,8 +90,21 @@ class HybridConversationEngine @Inject constructor(
 
     private fun limits(): PlanLimits = planLimits.limits(entitlements.plan.value)
 
-    override suspend fun open(context: SessionContext): ConversationSession {
+    /**
+     * The open session, if any. The recognizer is app-wide, so every session still open collects
+     * every utterance: a session left open (its ViewModel cleared with a conversation running)
+     * answered each question a second time alongside the new one (on-device 2026-12-14: two
+     * Bitcoin and two XRP price answers). Only one session may be open; opening closes the last.
+     */
+    private var current: HybridSession? = null
+    private val openLock = Mutex()
+
+    override suspend fun open(context: SessionContext): ConversationSession = openLock.withLock {
         Log.d(TAG, "open()")
+        current?.let { stale ->
+            Log.w(TAG, "previous session was never closed: closing it before opening a new one")
+            stale.close()
+        }
         // Tools, model chain and persona are fixed from the plan for the whole session: read it
         // fresh if Play answers quickly, else go with the last known plan.
         withTimeoutOrNull(ENTITLEMENT_REFRESH_MS) { entitlements.refresh() }
@@ -121,8 +136,9 @@ class HybridConversationEngine @Inject constructor(
             driving = context.driving is DrivingState.Moving,
             instruction = instruction
         )
+        current = session
         session.start(warmPersona = limits.liveTurnsPerDay > 0)
-        return session
+        session
     }
 
     private inner class HybridSession(
@@ -309,6 +325,7 @@ class HybridConversationEngine @Inject constructor(
         override suspend fun close() {
             if (closed) return
             closed = true
+            if (current === this) current = null
             stt.stop()
             listenJob?.cancel()
             followUpJob?.cancel()

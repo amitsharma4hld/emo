@@ -74,6 +74,9 @@ import com.amit.emopal.service.ProactiveNudgeScheduler
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -1172,6 +1175,14 @@ class HomeViewModel @Inject constructor(
 
     override fun onCleared() {
         speech.stop()
+        // The activity went away with a conversation open (Back, or the system finishing it): end
+        // it. Left open, it kept answering every utterance alongside the next screen's session.
+        // viewModelScope is already cancelled here, so the close gets a scope of its own.
+        val closing = session
+        session = null
+        if (closing != null) {
+            CoroutineScope(Dispatchers.Main + NonCancellable).launch { runCatching { closing.close() } }
+        }
         super.onCleared()
     }
 
