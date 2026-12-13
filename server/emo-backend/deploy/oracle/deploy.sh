@@ -71,7 +71,12 @@ trap on_exit EXIT
 
 echo "==> ${ENVNAME}: deploying ${TAG} (previous: ${PREV_TAG:-none})"
 export "${VAR}=${TAG}"
-compose pull "$SERVICE"
+# SKIP_PULL=1: the image was loaded by hand (docker save | ssh docker load), not pushed to the registry.
+if [ "${SKIP_PULL:-0}" = 1 ]; then
+  docker image inspect "$(compose config --images "$SERVICE")" >/dev/null || { echo "!! image for $SERVICE not loaded"; exit 1; }
+else
+  compose pull "$SERVICE"
+fi
 
 echo "==> Running database migrations"
 compose run --rm --no-deps "$SERVICE" node dist/database/migrate.js
