@@ -65,15 +65,20 @@ class EmoApi(baseUrl: String, http: OkHttpClient, private val auth: AuthSession)
         val url = (base + path).toHttpUrlOrNull()?.newBuilder()
             ?.apply { query?.let { addQueryParameter(it.first, it.second) } }
             ?.build() ?: return ApiResult.Unavailable("not configured")
-        var token = auth.idToken() ?: return ApiResult.Unauthorized
+        var token = auth.idToken() ?: run {
+            android.util.Log.w(TAG, "$method $path: no ID token")
+            return ApiResult.Unauthorized
+        }
         var refreshed = false
         while (true) {
             val outcome = try {
                 execute(method, url, body, token)
             } catch (e: IOException) {
+                android.util.Log.w(TAG, "$method $path failed: ${e.javaClass.simpleName}: ${e.message}")
                 return ApiResult.Unavailable(e.javaClass.simpleName)
             }
             val (status, text) = outcome
+            android.util.Log.i(TAG, "$method $path -> $status")
             if (status in 200..299) {
                 if (ok == null) return ApiResult.Ok(Unit) as ApiResult<T>
                 return try {
@@ -139,6 +144,7 @@ class EmoApi(baseUrl: String, http: OkHttpClient, private val auth: AuthSession)
     }
 
     private companion object {
+        const val TAG = "EmoApi"
         val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
         val json = Json { explicitNulls = false; ignoreUnknownKeys = true }
     }
