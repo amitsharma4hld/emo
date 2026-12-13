@@ -46,7 +46,14 @@ class EmoPalApp : Application(), Configuration.Provider {
         // No google-services plugin: initialise Firebase from BuildConfig, only when it is configured.
         FirebaseBootstrap.options(
             BuildConfig.FIREBASE_APP_ID, BuildConfig.FIREBASE_API_KEY, BuildConfig.FIREBASE_PROJECT_ID,
-        )?.let { if (FirebaseApp.getApps(this).isEmpty()) FirebaseApp.initializeApp(this, it) }
+        ).let { options ->
+            if (options == null) {
+                android.util.Log.w("EmoPalApp", "Firebase options missing: accounts not configured")
+            } else if (FirebaseApp.getApps(this).isEmpty()) {
+                val app = FirebaseApp.initializeApp(this, options)
+                android.util.Log.i("EmoPalApp", "FirebaseApp initialised: ${app != null}")
+            }
+        }
         super.onCreate()
         appScope.launch { planLimits.refresh() }
         appScope.launch { entitlements.refresh() }

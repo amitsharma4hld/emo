@@ -40,8 +40,14 @@ class FirebaseAuthSession @Inject constructor(
     private fun auth(): FirebaseAuth? {
         attachedAuth?.let { return it }
         val resolved = runCatching {
-            if (FirebaseApp.getApps(context).isEmpty()) null else FirebaseAuth.getInstance()
-        }.getOrNull() ?: return null
+            if (FirebaseApp.getApps(context).isEmpty()) {
+                Log.w(TAG, "No FirebaseApp: accounts not configured in this build")
+                null
+            } else {
+                FirebaseAuth.getInstance()
+            }
+        }.onFailure { Log.w(TAG, "FirebaseAuth unavailable: ${it.javaClass.simpleName}: ${it.message}") }
+            .getOrNull() ?: return null
         _uid.value = resolved.currentUser?.uid
         resolved.addAuthStateListener { _uid.value = it.currentUser?.uid }
         attachedAuth = resolved
