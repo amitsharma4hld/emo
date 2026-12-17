@@ -301,7 +301,7 @@ private fun DrawScope.drawTongue(center: Offset, width: Float, extension: Float)
     drawRoundRect(
         color = Blush.copy(alpha = 0.9f),
         topLeft = Offset(center.x - width / 2f, center.y),
-        size = Size(width, width * 1.15f * extension),
+        size = Size(width,      width * 1.15f * extension),
         cornerRadius = CornerRadius(width * 0.5f)
     )
 }
