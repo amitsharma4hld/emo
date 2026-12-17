@@ -33,6 +33,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.Insights
+import androidx.compose.material.icons.outlined.Psychology
+import androidx.compose.material.icons.outlined.WorkspacePremium
+import com.amit.emopal.presentation.components.EmoCard
+import com.amit.emopal.presentation.components.EmoChip
+import com.amit.emopal.presentation.components.EmoTopBar
+import com.amit.emopal.presentation.components.InitialAvatar
+import com.amit.emopal.presentation.components.LinkCard
+import com.amit.emopal.presentation.components.SectionHeader
+import com.amit.emopal.presentation.components.ToggleCard
 import com.amit.emopal.BuildConfig
 import com.amit.emopal.domain.billing.Plan
 import com.amit.emopal.domain.model.ConversationLanguage
@@ -157,231 +169,141 @@ fun SettingsScreen(
     // through to the Activity and closed the app.
     BackHandler(onBack = onBack)
     Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Settings") },
-                navigationIcon = { TextButton(onClick = onBack) { Text("← Back") } }
-            )
-        }
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = { EmoTopBar(title = "Settings", onBack = onBack) }
     ) { padding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
                 .verticalScroll(rememberScrollState())
-                .padding(20.dp)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(24.dp)
         ) {
-            Text("Drive mode", style = MaterialTheme.typography.titleMedium)
-            Text(
-                "How much of a presence EMO is. You can also just say \"EMO, road trip mode\".",
-                style = MaterialTheme.typography.bodySmall
-            )
-            Spacer(Modifier.height(8.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (option in DrivePersona.entries) {
-                    FilterChip(
-                        selected = option == persona,
-                        onClick = { onPersonaChange(option) },
-                        label = { Text(option.label) }
-                    )
-                }
-            }
-            Spacer(Modifier.height(4.dp))
-            Text(persona.description, style = MaterialTheme.typography.bodySmall)
-
-            Spacer(Modifier.height(28.dp))
-
-            Text("Language", style = MaterialTheme.typography.titleMedium)
-            Text(
-                "What EMO listens for and speaks back in. Takes effect next time you start talking.",
-                style = MaterialTheme.typography.bodySmall
-            )
-            Spacer(Modifier.height(8.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (option in ConversationLanguage.entries) {
-                    FilterChip(
-                        selected = option == language,
-                        onClick = { onLanguageChange(option) },
-                        label = { Text(option.label) }
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(28.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Open when connecting to your car", style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        "EMO opens itself a little after the phone connects to your car's Bluetooth.",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-                Switch(checked = autoLaunchEnabled, onCheckedChange = onAutoLaunchEnabledChange)
-            }
-
-            if (autoLaunchEnabled) {
-                Spacer(Modifier.height(24.dp))
-                Text(
-                    "Wait ${autoLaunchDelaySeconds}s before opening",
-                    style = MaterialTheme.typography.bodyLarge
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SectionHeader(
+                    "Drive mode",
+                    "How much of a presence EMO is. You can also just say \"EMO, road trip mode\"."
                 )
-                Slider(
-                    value = autoLaunchDelaySeconds.toFloat(),
-                    onValueChange = { onAutoLaunchDelayChange((it / 5).toInt() * 5) },
-                    valueRange = 0f..60f,
-                    steps = 11
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (option in DrivePersona.entries) {
+                        EmoChip(option.label, selected = option == persona, onClick = { onPersonaChange(option) })
+                    }
+                }
+                Text(persona.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SectionHeader(
+                    "Language",
+                    "What EMO listens for and speaks back in. Takes effect next time you start talking."
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (option in ConversationLanguage.entries) {
+                        EmoChip(option.label, selected = option == language, onClick = { onLanguageChange(option) })
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                ToggleCard(
+                    "Open when connecting to your car",
+                    "EMO opens itself a little after the phone connects to your car's Bluetooth.",
+                    autoLaunchEnabled,
+                    onAutoLaunchEnabledChange
+                )
+                if (autoLaunchEnabled) {
+                    EmoCard {
+                        Text("Wait ${autoLaunchDelaySeconds}s before opening", style = MaterialTheme.typography.titleSmall)
+                        Slider(
+                            value = autoLaunchDelaySeconds.toFloat(),
+                            onValueChange = { onAutoLaunchDelayChange((it / 5).toInt() * 5) },
+                            valueRange = 0f..60f,
+                            steps = 11
+                        )
+                    }
+                }
+                ToggleCard(
+                    "Show things on screen",
+                    "Photos, maps, nearby places, web results and videos pop up above EMO's face " +
+                        "when you ask. Only while the car is parked.",
+                    screenCardsEnabled,
+                    onScreenCardsEnabledChange
+                )
+                ToggleCard(
+                    "Recognize cabin members",
+                    "Let EMO tell who's in the car. Face data stays on this phone — nothing is uploaded.",
+                    recognitionEnabled,
+                    onRecognitionEnabledChange
                 )
             }
 
-            Spacer(Modifier.height(28.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Show things on screen", style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        "Photos, maps, nearby places, web results and videos pop up above EMO's face " +
-                            "when you ask. Only while the car is parked.",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-                Switch(checked = screenCardsEnabled, onCheckedChange = onScreenCardsEnabledChange)
-            }
-
-            Spacer(Modifier.height(28.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Recognize cabin members", style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        "Let EMO tell who's in the car. Face data stays on this phone — nothing is uploaded.",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-                Switch(checked = recognitionEnabled, onCheckedChange = onRecognitionEnabledChange)
-            }
-
-            Spacer(Modifier.height(12.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Cabin members", style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        if (memberCount == 0) "Nobody enrolled yet" else "$memberCount enrolled",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-                TextButton(onClick = onOpenCabinMembers) { Text("Manage") }
-            }
-
-            Spacer(Modifier.height(28.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("What EMO remembers", style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        "Everything it has kept about you, and the shared history so far. Delete anything.",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-                TextButton(onClick = onOpenMemory) { Text("Open") }
-            }
-
-            Spacer(Modifier.height(20.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Plans", style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        "See what each plan includes and change yours.",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-                TextButton(onClick = onOpenPlans) { Text("Open") }
-            }
-
-            Spacer(Modifier.height(20.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Usage & cost", style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        "What EMO's voice conversations have cost, per day, per conversation and per shift.",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-                TextButton(onClick = onOpenUsage) { Text("Open") }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                LinkCard(
+                    "Cabin members",
+                    if (memberCount == 0) "Nobody enrolled yet" else "$memberCount enrolled",
+                    "Manage",
+                    onOpenCabinMembers,
+                    icon = Icons.Outlined.Groups
+                )
+                LinkCard(
+                    "What EMO remembers",
+                    "Everything it has kept about you, and the shared history so far.",
+                    "Open",
+                    onOpenMemory,
+                    icon = Icons.Outlined.Psychology
+                )
+                LinkCard("Plans", "See what each plan includes and change yours.", "Open", onOpenPlans, icon = Icons.Outlined.WorkspacePremium)
+                LinkCard(
+                    "Usage & cost",
+                    "Voice spend per day, per conversation and per shift.",
+                    "Open",
+                    onOpenUsage,
+                    icon = Icons.Outlined.Insights
+                )
             }
 
             if (accountEmail != null) {
-                Spacer(Modifier.height(28.dp))
-                Text("Account", style = MaterialTheme.typography.titleMedium)
-                Text(
-                    if (accountEmail.isBlank()) "Signed in" else "Signed in as $accountEmail",
-                    style = MaterialTheme.typography.bodySmall
-                )
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = onSignOut, enabled = !accountBusy) {
-                        Text(if (accountBusy) "Please wait…" else "Sign out")
+                EmoCard {
+                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        InitialAvatar(accountEmail.ifBlank { "?" })
+                        Column(Modifier.weight(1f)) {
+                            Text("Google Account", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                if (accountEmail.isBlank()) "Signed in" else "Signed in as $accountEmail",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
-                    TextButton(onClick = onDeleteAccount, enabled = !accountBusy) {
-                        Text("Delete my account", color = MaterialTheme.colorScheme.error)
+                    Spacer(Modifier.height(8.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = onSignOut, enabled = !accountBusy) {
+                            Text(if (accountBusy) "Please wait…" else "Sign out")
+                        }
+                        TextButton(onClick = onDeleteAccount, enabled = !accountBusy) {
+                            Text("Delete my account", color = MaterialTheme.colorScheme.error)
+                        }
                     }
                 }
             }
 
             if (BuildConfig.DEBUG) {
-                Spacer(Modifier.height(28.dp))
-                Text("Plan override (debug)", style = MaterialTheme.typography.titleMedium)
-                Text(
-                    "Forces a plan on this build instead of what Google Play says.",
-                    style = MaterialTheme.typography.bodySmall
-                )
-                Spacer(Modifier.height(8.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = planOverride == null,
-                        onClick = { onPlanOverrideChange(null) },
-                        label = { Text("None") }
-                    )
-                    for (option in Plan.entries) {
-                        FilterChip(
-                            selected = option == planOverride,
-                            onClick = { onPlanOverrideChange(option) },
-                            label = { Text(option.name.lowercase().replaceFirstChar { it.uppercase() }) }
-                        )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SectionHeader("Plan override (debug)", "Forces a plan on this build instead of what Google Play says.")
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        EmoChip("None", selected = planOverride == null, onClick = { onPlanOverrideChange(null) })
+                        for (option in Plan.entries) {
+                            EmoChip(
+                                option.name.lowercase().replaceFirstChar { it.uppercase() },
+                                selected = option == planOverride,
+                                onClick = { onPlanOverrideChange(option) }
+                            )
+                        }
                     }
                 }
             }
+            Spacer(Modifier.height(16.dp))
         }
     }
 }
