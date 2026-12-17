@@ -1,5 +1,13 @@
 package com.amit.emopal.presentation.memory
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.EmojiEvents
+import androidx.compose.material.icons.outlined.Favorite
+import androidx.compose.material.icons.outlined.Place
+import androidx.compose.ui.graphics.vector.ImageVector
+import com.amit.emopal.presentation.components.EmoCard
+import com.amit.emopal.presentation.components.EmoTopBar
+import com.amit.emopal.presentation.components.IconTile
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -68,57 +76,69 @@ fun MemoryScreen(
     }
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            TopAppBar(
-                title = { Text("What EMO remembers") },
-                navigationIcon = { TextButton(onClick = onBack) { Text("← Back") } },
-                actions = {
-                    if (!state.isEmpty) {
-                        TextButton(onClick = { confirmWipe = true }) { Text("Forget all") }
-                    }
-                }
-            )
+            EmoTopBar(title = "What EMO remembers", onBack = onBack)
         }
     ) { padding ->
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             item {
-                Text(state.relationship.label, style = MaterialTheme.typography.titleLarge)
-                Text(
-                    "Built from drives, conversations, games and the things it's remembered — never shown as a score.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(16.dp))
+                EmoCard(color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f), border = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        IconTile(Icons.Outlined.Favorite, size = 48.dp)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(state.relationship.label, style = MaterialTheme.typography.headlineSmall)
+                            Text(
+                                "Built from drives, conversations, games and the things it's remembered — never shown as a score.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    if (!state.isEmpty) {
+                        // Here rather than in the top bar: next to the title it cut it to "What EMO re…".
+                        TextButton(onClick = { confirmWipe = true }, modifier = Modifier.align(Alignment.End)) {
+                            Text("Forget all", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
             }
 
             if (state.achievements.isNotEmpty()) {
                 item { SectionTitle("Shared history") }
                 items(state.achievements, key = { "a:" + it.achievement.name }) { unlocked ->
-                    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                        Text(unlocked.achievement.title, style = MaterialTheme.typography.bodyLarge)
-                        Text(
-                            unlocked.achievement.blurb,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    EmoCard {
+                        Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            IconTile(Icons.Outlined.EmojiEvents)
+                            Column(Modifier.weight(1f)) {
+                                Text(unlocked.achievement.title, style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    unlocked.achievement.blurb,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
                     }
                 }
                 item { Spacer(Modifier.height(12.dp)) }
             }
 
             if (state.places.isNotEmpty()) {
-                item { SectionTitle("Places") }
+                item { SectionTitle("Saved places") }
                 items(state.places, key = { "p:" + it.name }) { place ->
                     ForgettableRow(
                         title = place.name,
                         subtitle = place.address,
-                        onForget = { onForgetPlace(place) }
+                        onForget = { onForgetPlace(place) },
+                        icon = Icons.Outlined.Place
                     )
                 }
                 item { Spacer(Modifier.height(12.dp)) }
@@ -155,28 +175,31 @@ private fun SectionTitle(text: String) {
     Text(
         text.uppercase(),
         style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(bottom = 4.dp)
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)
     )
 }
 
 @Composable
-private fun ForgettableRow(title: String, subtitle: String?, onForget: () -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            if (subtitle != null) {
-                Text(
-                    subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+private fun ForgettableRow(title: String, subtitle: String?, onForget: () -> Unit, icon: ImageVector? = null) {
+    EmoCard(contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (icon != null) IconTile(icon)
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleMedium)
+                if (subtitle != null) {
+                    Text(
+                        subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
+            TextButton(onClick = onForget) { Text("Forget", color = MaterialTheme.colorScheme.error) }
         }
-        TextButton(onClick = onForget) { Text("Forget") }
     }
 }
