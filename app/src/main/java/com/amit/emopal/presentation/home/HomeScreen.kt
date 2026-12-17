@@ -11,6 +11,13 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -422,11 +429,39 @@ private fun CappedBanner(onOpenPlans: () -> Unit) {
  */
 @Composable
 private fun VoiceDock(talking: Boolean, muted: Boolean, onTalk: () -> Unit, onToggleMute: () -> Unit) {
+    val mint = MaterialTheme.colorScheme.primary
+    // Stitch's pillBorderPulse: while a conversation is open the pill's border turns mint and a
+    // mint glow breathes between 10dp at 35% and 18dp at 60%, every 2.4s.
+    val breath by rememberInfiniteTransition(label = "dockGlow").animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1200, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "dockBreath"
+    )
+    val glow by animateFloatAsState(if (talking) 1f else 0f, tween(300), label = "dockGlowOn")
     Surface(
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth()
+        border = BorderStroke(
+            1.dp,
+            lerp(MaterialTheme.colorScheme.outlineVariant, mint.copy(alpha = 0.9f), glow)
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .drawBehind {
+                if (glow <= 0f) return@drawBehind
+                val radius = (10f + 8f * breath).dp.toPx()
+                val alpha = (0.35f + 0.25f * breath) * glow
+                val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    color = mint.copy(alpha = alpha).toArgb()
+                    maskFilter = android.graphics.BlurMaskFilter(radius, android.graphics.BlurMaskFilter.Blur.NORMAL)
+                }
+                drawIntoCanvas {
+                    it.nativeCanvas.drawRoundRect(
+                        0f, 0f, size.width, size.height, size.height / 2, size.height / 2, paint
+                    )
+                }
+            }
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp),
@@ -445,9 +480,9 @@ private fun VoiceDock(talking: Boolean, muted: Boolean, onTalk: () -> Unit, onTo
             ) {
                 Waveform(active = talking)
                 Text(
-                    if (talking) "Tap to end" else "Tap to speak",
+                    if (talking) "Listening…" else "Tap to speak",
                     style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = if (talking) mint else MaterialTheme.colorScheme.onSurface,
                     maxLines = 1
                 )
             }
