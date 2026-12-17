@@ -3,6 +3,7 @@ package com.amit.emopal.data.ai
 import android.media.AudioAttributes
 import android.util.Base64
 import android.util.Log
+import com.amit.emopal.data.usage.inr
 import com.amit.emopal.BuildConfig
 import com.amit.emopal.data.media.AudioFocusController
 import com.amit.emopal.data.media.CommunicationAudioRoute
@@ -82,7 +83,8 @@ class GeminiLiveConversationEngine @Inject constructor(
     private val audioRoute: CommunicationAudioRoute,
     private val audioFocus: AudioFocusController,
     private val deviceAudio: DeviceAudioState,
-    private val metrics: LiveMetricsRecorder
+    private val metrics: LiveMetricsRecorder,
+    private val ledger: com.amit.emopal.domain.ports.TurnLedger
 ) : ConversationEngine {
 
     override val id: String = "gemini-live"
@@ -247,7 +249,21 @@ class GeminiLiveConversationEngine @Inject constructor(
                 }
                 is LiveServerMessage.ResumptionUpdate ->
                     if (message.resumable && message.handle != null) resumptionHandle = message.handle
-                is LiveServerMessage.Usage -> record?.onUsage(message.usage)
+                is LiveServerMessage.Usage -> {
+                    record?.onUsage(message.usage)
+                    // Counts against the plan's daily turns and monthly budget, so a Max driver on
+                    // full Live falls back to the hybrid pipeline once today's share is spent.
+                    val u = message.usage
+                    runCatching {
+                        ledger.record(
+                            com.amit.emopal.domain.metrics.TurnEngine.LIVE,
+                            listOf(com.amit.emopal.domain.metrics.TurnCost(
+                                com.amit.emopal.domain.metrics.TurnEngine.LIVE, u.promptTokens, 0, u.responseTokens,
+                                u.promptAudioTokens, u.responseAudioTokens, u.inr()
+                            ))
+                        )
+                    }.onFailure { Log.w(TAG, "couldn't record Live usage", it) }
+                }
                 is LiveServerMessage.Closed -> if (!closing) {
                     Log.w(TAG, "socket closed: ${message.code} ${message.reason}", message.error)
                     scope.launch { reconnect(planned = false) }

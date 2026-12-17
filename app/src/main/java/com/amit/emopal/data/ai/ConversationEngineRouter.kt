@@ -30,7 +30,10 @@ class ConversationEngineRouter @Inject constructor(
     @ApplicationContext private val context: Context,
     private val live: GeminiLiveConversationEngine,
     private val hybrid: HybridConversationEngine,
-    private val onDevice: OnDeviceConversationEngine
+    private val onDevice: OnDeviceConversationEngine,
+    private val entitlements: com.amit.emopal.domain.ports.Entitlements,
+    private val planLimits: com.amit.emopal.domain.billing.PlanLimitsSource,
+    private val ledger: com.amit.emopal.domain.ports.TurnLedger
 ) : ConversationEngine {
 
     /** Which engine the last [open] actually used. */
@@ -53,7 +56,20 @@ class ConversationEngineRouter @Inject constructor(
         return engine.open(context).also { lastUsed = engine }
     }
 
-    private fun liveFirst(): Boolean = BuildConfig.EMO_ENGINE == "live" && hasUsableNetwork() && live.isAvailable()
+    /** `EMO_ENGINE=live` (debugging, demos), or a Max plan with budget left: the whole session on
+     *  Gemini Live. Every other plan, and Max once today's budget share is spent, gets hybrid. */
+    private fun liveFirst(): Boolean {
+        if (!hasUsableNetwork() || !live.isAvailable()) return false
+        if (BuildConfig.EMO_ENGINE == "live") return true
+        val plan = entitlements.plan.value
+        val full = runCatching {
+            com.amit.emopal.domain.billing.FullLiveSession.allowed(
+                planLimits.limits(plan), ledger.today(), ledger.monthSpentInr(), java.time.LocalDate.now()
+            )
+        }.getOrDefault(false)
+        Log.i(TAG, "plan=$plan fullLive=$full")
+        return full
+    }
 
     private fun pickCloudOrOffline(): ConversationEngine = when {
         hasUsableNetwork() -> hybrid

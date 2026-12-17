@@ -19,7 +19,10 @@ data class PlanLimits(
     val savedPlaces: Int,
     val fullMemory: Boolean,
     val priority: Boolean,
-    val allTools: Boolean
+    val allTools: Boolean,
+    /** The whole conversation on Gemini Live native audio (mic straight to Gemini, its own voice,
+     *  barge-in) while the budget allows; the per-turn hybrid pipeline otherwise. Max only. */
+    val fullLive: Boolean = false
 )
 
 /** Shipped defaults, copied from the plans spec. Remote tuning overrides them field by field. */
@@ -31,7 +34,7 @@ object PlanDefaults {
         Plan.PLUS to PlanLimits(40, 2, 110.0, 5, 4, UNLIMITED, fullMemory = true, priority = false, allTools = true),
         Plan.PRO to PlanLimits(150, 8, 360.0, 30, 8, UNLIMITED, fullMemory = true, priority = true, allTools = true),
         // Web answers are "unlimited (fair use)" in the spec; 100 a day is the fair-use ceiling.
-        Plan.MAX to PlanLimits(400, 400, 1400.0, 100, UNLIMITED, UNLIMITED, fullMemory = true, priority = true, allTools = true)
+        Plan.MAX to PlanLimits(400, 400, 1400.0, 100, UNLIMITED, UNLIMITED, fullMemory = true, priority = true, allTools = true, fullLive = true)
     )
 
     fun of(plan: Plan): PlanLimits = table.getValue(plan)

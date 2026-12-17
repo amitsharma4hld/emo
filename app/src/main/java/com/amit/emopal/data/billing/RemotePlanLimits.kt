@@ -63,7 +63,8 @@ class RemotePlanLimits(
             savedPlaces = o.int("savedPlaces") ?: base.savedPlaces,
             fullMemory = o.bool("fullMemory") ?: base.fullMemory,
             priority = o.bool("priority") ?: base.priority,
-            allTools = o.bool("allTools") ?: base.allTools
+            allTools = o.bool("allTools") ?: base.allTools,
+            fullLive = o.bool("fullLive") ?: base.fullLive
         )
     }
 

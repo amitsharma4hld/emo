@@ -31,3 +31,16 @@ object LiveBudget {
     /** Whether the driver has turns left today. Shortcuts don't need one. */
     fun turnAllowed(limits: PlanLimits, today: DayUsage): Boolean = today.turns < limits.dailyTurns
 }
+
+/**
+ * Whether a new conversation opens on Gemini Live for its whole length (Max), decided once per
+ * session: switching voices mid-conversation is jarring. Needs the plan's [PlanLimits.fullLive],
+ * a turn left today, and today's share of the monthly budget to cover a Live turn ([LiveBudget]).
+ * Otherwise the hybrid pipeline takes the session, as on every other plan.
+ */
+object FullLiveSession {
+    fun allowed(limits: PlanLimits, today: DayUsage, monthSpentInr: Double, date: java.time.LocalDate): Boolean =
+        limits.fullLive &&
+            LiveBudget.turnAllowed(limits, today) &&
+            LiveBudget.allowLive(limits, today, monthSpentInr, date.dayOfMonth, date.lengthOfMonth())
+}
