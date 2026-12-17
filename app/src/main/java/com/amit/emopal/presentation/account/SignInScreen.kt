@@ -1,5 +1,14 @@
 package com.amit.emopal.presentation.account
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material3.Icon
+import com.amit.emopal.presentation.components.EmoPill
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -44,11 +53,33 @@ fun SignInScreen(
 ) {
     val uri = LocalUriHandler.current
     Column(
-        modifier = Modifier.fillMaxSize().padding(24.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp, vertical = 32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("EMO", style = MaterialTheme.typography.displayMedium)
+            EmoPill("CO-PILOT")
+        }
+        Spacer(Modifier.height(24.dp))
         CalmFace()
+        Spacer(Modifier.height(24.dp))
+        Text(
+            "Your co-pilot on the dashboard",
+            style = MaterialTheme.typography.headlineMedium,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "Talks with you in Hindi or English, runs maps and music, and watches for sleepiness on long drives.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
         Spacer(Modifier.height(32.dp))
         if (!configured) {
             Text(
@@ -58,7 +89,18 @@ fun SignInScreen(
             )
             Spacer(Modifier.height(16.dp))
         }
-        Button(onClick = onSignIn, enabled = configured && !busy) { Text("Continue with Google") }
+        Button(
+            onClick = onSignIn,
+            enabled = configured && !busy,
+            modifier = Modifier.fillMaxWidth().height(56.dp),
+            shape = MaterialTheme.shapes.large,
+        ) {
+            if (busy) {
+                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+            } else {
+                Text("Continue with Google", style = MaterialTheme.typography.labelLarge)
+            }
+        }
         if (error != null) {
             Spacer(Modifier.height(12.dp))
             Text(error, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
@@ -67,6 +109,14 @@ fun SignInScreen(
             TextButton(onClick = debugBypass) { Text("Continue without account (debug)") }
         }
         Spacer(Modifier.height(16.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
+            Text(
+                "Face and wake-word data stay on this phone",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (BuildConfig.PRIVACY_URL.isNotBlank()) {
                 TextButton(onClick = { uri.openUri(BuildConfig.PRIVACY_URL) }) { Text("Privacy") }
