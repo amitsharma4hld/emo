@@ -1,5 +1,6 @@
 package com.amit.emopal.presentation.memory
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -51,6 +52,7 @@ fun MemoryScreen(
     onForgetEverything: () -> Unit,
     onBack: () -> Unit
 ) {
+    BackHandler(onBack = onBack)
     var confirmWipe by remember { mutableStateOf(false) }
 
     if (confirmWipe) {

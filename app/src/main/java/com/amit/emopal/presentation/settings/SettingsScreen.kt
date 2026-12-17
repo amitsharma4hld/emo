@@ -1,7 +1,10 @@
 package com.amit.emopal.presentation.settings
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -122,7 +125,7 @@ fun SettingsRoute(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     autoLaunchEnabled: Boolean,
@@ -150,6 +153,9 @@ fun SettingsScreen(
     onSignOut: () -> Unit = {},
     onDeleteAccount: () -> Unit = {}
 ) {
+    // System back returns to EMO's face, like the "← Back" button; without it the gesture fell
+    // through to the Activity and closed the app.
+    BackHandler(onBack = onBack)
     Scaffold(
         topBar = {
             TopAppBar(
@@ -171,7 +177,7 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.bodySmall
             )
             Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (option in DrivePersona.entries) {
                     FilterChip(
                         selected = option == persona,
@@ -191,7 +197,7 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.bodySmall
             )
             Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (option in ConversationLanguage.entries) {
                     FilterChip(
                         selected = option == language,
@@ -361,7 +367,7 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.bodySmall
                 )
                 Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
                         selected = planOverride == null,
                         onClick = { onPlanOverrideChange(null) },

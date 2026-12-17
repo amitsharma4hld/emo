@@ -39,6 +39,7 @@ class ConversationEngineRouter @Inject constructor(
     override val id: String get() = lastUsed?.id ?: if (liveFirst()) live.id else pickCloudOrOffline().id
 
     override suspend fun open(context: SessionContext): ConversationSession {
+        Log.i(TAG, "open: EMO_ENGINE=${BuildConfig.EMO_ENGINE} network=${hasUsableNetwork()} liveAvailable=${live.isAvailable()}")
         if (liveFirst()) {
             try {
                 return live.open(context).also { lastUsed = live }

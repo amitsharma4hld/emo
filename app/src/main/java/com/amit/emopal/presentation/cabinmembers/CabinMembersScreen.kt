@@ -1,5 +1,6 @@
 package com.amit.emopal.presentation.cabinmembers
 
+import androidx.activity.compose.BackHandler
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -62,6 +63,9 @@ fun CabinMembersRoute(
     val members by viewModel.members.collectAsStateWithLifecycle()
     val needsFace by viewModel.needsFace.collectAsStateWithLifecycle()
     var enrollTarget by remember { mutableStateOf<EnrollTarget?>(null) }
+    // System back: out of an enrollment to the list, out of the list to Settings. Without it the
+    // gesture fell through to the Activity and closed the app.
+    BackHandler { if (enrollTarget != null) enrollTarget = null else onBack() }
 
     when (val target = enrollTarget) {
         null -> CabinMembersScreen(

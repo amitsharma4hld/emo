@@ -1,5 +1,7 @@
 package com.amit.emopal.presentation.cabinmembers
 
+import androidx.compose.runtime.saveable.rememberSaveable
+import java.util.UUID
 import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -49,7 +51,10 @@ import com.amit.emopal.domain.identity.CabinMember
 @Composable
 fun EnrollMemberRoute(
     existingMember: CabinMember?,
-    viewModel: EnrollMemberViewModel = hiltViewModel(),
+    // A fresh ViewModel per visit. There's no nav back stack, so a plain hiltViewModel() is scoped to
+    // the Activity and handed back the instance from the previous enrollment, which initFor() then
+    // ignored: adding photos for Ankur showed Amit's name and photos (and saved to Amit's id).
+    viewModel: EnrollMemberViewModel = hiltViewModel(key = rememberSaveable { UUID.randomUUID().toString() }),
     onOpenPlans: () -> Unit,
     onDone: () -> Unit
 ) {
