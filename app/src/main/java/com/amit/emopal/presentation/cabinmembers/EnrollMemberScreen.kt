@@ -216,10 +216,18 @@ private fun ColumnScope.CaptureStep(
         },
         style = MaterialTheme.typography.labelLarge
     )
+    if (state.previewsMissing > 0) {
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "${state.previewsMissing} older ${if (state.previewsMissing == 1) "photo was" else "photos were"} " +
+                "saved without a picture. EMO still uses ${if (state.previewsMissing == 1) "it" else "them"} to recognise ${state.name}.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
     Spacer(Modifier.height(8.dp))
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        state.savedThumbnail?.let { path -> item(key = "saved") { SampleThumbnail(path) } }
-        items(state.acceptedSamples) { path -> SampleThumbnail(path) }
+        items(state.shownPhotos) { path -> SampleThumbnail(path) }
     }
 
     Spacer(Modifier.weight(1f))

@@ -341,9 +341,13 @@ interface CabinMemberRepository {
     suspend fun rename(id: String, name: String, relationship: String?)
 
     /** Delegates to [FaceEmbedder]; only persists on [FaceEmbedder.Outcome.Success]. The very
-     *  first accepted sample for a member also becomes their [CabinMember.thumbnailPath] — later
-     *  samples contribute only their embedding, their own crop is discarded once embedded. */
+     *  first accepted sample for a member also becomes their [CabinMember.thumbnailPath]. Every
+     *  accepted sample's face crop is kept too, so [samplePhotos] can show them all. */
     suspend fun addSample(memberId: String, imageUri: String): FaceEmbedder.Outcome
+
+    /** File paths of the face crops kept for this member's samples, oldest first. Samples saved
+     *  before crops were kept have none, so this can be shorter than [CabinMember.sampleCount]. */
+    suspend fun samplePhotos(memberId: String): List<String>
 
     /** Removes the member row, every embedding sample row, and the thumbnail file. Immediate and
      *  irreversible — this is the "forget this person" action, there's no undo. */

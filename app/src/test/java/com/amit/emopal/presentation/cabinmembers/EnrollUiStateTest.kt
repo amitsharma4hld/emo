@@ -31,3 +31,21 @@ class EnrollUiStateTest {
         assertEquals(3, state.remaining)
     }
 }
+
+class EnrollUiStatePhotosTest {
+
+    @Test
+    fun `every saved photo with a picture is shown, then the new ones`() {
+        val state = EnrollUiState(savedSamples = 2, savedPhotos = listOf("a.jpg", "b.jpg"), acceptedSamples = listOf("c.jpg"))
+        assertEquals(listOf("a.jpg", "b.jpg", "c.jpg"), state.shownPhotos)
+        assertEquals(0, state.previewsMissing)
+    }
+
+    @Test
+    fun `older photos saved without a picture are counted, not hidden`() {
+        val state = EnrollUiState(savedSamples = 17, savedPhotos = listOf("thumb.jpg"))
+        assertEquals(17, state.totalSamples)
+        assertEquals(1, state.shownPhotos.size)
+        assertEquals(16, state.previewsMissing)
+    }
+}

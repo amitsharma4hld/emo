@@ -30,7 +30,9 @@ data class EnrollUiState(
     /** Photos an existing member already has stored. Only a count and one thumbnail are kept per
      *  member (CabinMemberRepositoryImpl), so earlier crops can't be listed one by one. */
     val savedSamples: Int = 0,
-    val savedThumbnail: String? = null,
+    /** Pictures of the saved samples, oldest first: one per sample saved since crops are kept,
+     *  else the member's thumbnail. */
+    val savedPhotos: List<String> = emptyList(),
     val rejectionMessage: String? = null,
     val isProcessing: Boolean = false,
     /** The plan's cabin-member cap, set only when a new member can't be added because it's reached. */
@@ -39,6 +41,9 @@ data class EnrollUiState(
     val totalSamples: Int get() = savedSamples + acceptedSamples.size
     val canFinish: Boolean get() = totalSamples >= MIN_SAMPLES
     val remaining: Int get() = (MIN_SAMPLES - totalSamples).coerceAtLeast(0)
+    val shownPhotos: List<String> get() = savedPhotos + acceptedSamples
+    /** Saved samples with no picture: saved before every sample's crop was kept. */
+    val previewsMissing: Int get() = (savedSamples - savedPhotos.size).coerceAtLeast(0)
 
     companion object { const val MIN_SAMPLES = 3 }
 }
@@ -70,9 +75,13 @@ class EnrollMemberViewModel @Inject constructor(
                 name = existingMember.name,
                 relationship = existingMember.relationship.orEmpty(),
                 memberId = existingMember.id,
-                savedSamples = existingMember.sampleCount,
-                savedThumbnail = existingMember.thumbnailPath
+                savedSamples = existingMember.sampleCount
             )
+            viewModelScope.launch {
+                val photos = repository.samplePhotos(existingMember.id)
+                    .ifEmpty { listOfNotNull(existingMember.thumbnailPath) }
+                _state.update { it.copy(savedPhotos = photos.take(existingMember.sampleCount)) }
+            }
         } else {
             viewModelScope.launch { refreshPlanCap() }
         }

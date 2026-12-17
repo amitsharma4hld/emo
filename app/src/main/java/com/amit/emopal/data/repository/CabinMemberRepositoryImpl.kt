@@ -70,19 +70,20 @@ class CabinMemberRepositoryImpl @Inject constructor(
     override suspend fun addSample(memberId: String, imageUri: String): FaceEmbedder.Outcome {
         val outcome = faceEmbedder.embed(imageUri)
         if (outcome is FaceEmbedder.Outcome.Success) withContext(dispatchers.io) {
+            val sampleId = UUID.randomUUID().toString()
             dao.insertEmbedding(
                 CabinMemberEmbeddingEntity(
-                    id = UUID.randomUUID().toString(),
+                    id = sampleId,
                     memberId = memberId,
                     vector = outcome.embedding.vector.toByteArray(),
                     createdAt = clock.now()
                 )
             )
-            // Only the first sample becomes the member's permanent thumbnail — later ones
-            // contribute an embedding only, see CabinMemberRepository's KDoc. Every sample's crop
-            // stays at outcome.croppedImagePath regardless (not deleted here): the enrollment
-            // screen renders each one in its running "accepted so far" tally for the rest of that
-            // session, and it's an ordinary cache-dir temp file either way, reclaimable by the OS.
+            // Every sample keeps a copy of its face crop (a few KB) in the member's own folder, so
+            // the Add photos screen can show all of them on a later visit, not just the first.
+            // The cache-dir original stays for the rest of this session's tally. Only the first
+            // sample also becomes the member's thumbnail.
+            runCatching { keepSamplePhoto(memberId, sampleId, outcome.croppedImagePath) }
             if (dao.thumbnailPath(memberId) == null) {
                 val promoted = promoteToThumbnail(memberId, outcome.croppedImagePath)
                 dao.setThumbnail(memberId, promoted, clock.now())
@@ -94,8 +95,16 @@ class CabinMemberRepositoryImpl @Inject constructor(
 
     override suspend fun deleteMember(id: String) = withContext(dispatchers.io) {
         dao.thumbnailPath(id)?.let { File(it).delete() }
+        samplesDir(id).deleteRecursively()
         dao.deleteMemberCascading(id)
         syncTrigger.poke()
+    }
+
+    override suspend fun samplePhotos(memberId: String): List<String> = withContext(dispatchers.io) {
+        samplesDir(memberId).listFiles { f -> f.isFile && f.name.endsWith(".jpg") }
+            ?.sortedBy { it.lastModified() }
+            ?.map { it.absolutePath }
+            .orEmpty()
     }
 
     override suspend fun embeddingsSnapshot(): List<Pair<String, FaceEmbedding>> = withContext(dispatchers.io) {
@@ -118,6 +127,15 @@ class CabinMemberRepositoryImpl @Inject constructor(
         val dest = File(thumbnailsDir, "$memberId.jpg")
         File(cropPath).copyTo(dest, overwrite = true)
         return dest.absolutePath
+    }
+
+    /** `cabin_members/<memberId>/`: one crop per sample, under the folder the account wipe and
+     *  [deleteMember] already clear. */
+    private fun samplesDir(memberId: String) = File(thumbnailsDir, memberId)
+
+    private fun keepSamplePhoto(memberId: String, sampleId: String, cropPath: String) {
+        val dir = samplesDir(memberId).apply { mkdirs() }
+        File(cropPath).copyTo(File(dir, "$sampleId.jpg"), overwrite = true)
     }
 
     private fun CabinMemberWithSampleCount.toDomain() =
