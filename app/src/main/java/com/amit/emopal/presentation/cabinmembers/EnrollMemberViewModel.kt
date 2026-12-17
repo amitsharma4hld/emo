@@ -27,12 +27,18 @@ data class EnrollUiState(
     /** Cropped-face thumbnail paths, one per accepted sample so far — the running "X of Y good
      *  photos" tally the plan calls for. */
     val acceptedSamples: List<String> = emptyList(),
+    /** Photos an existing member already has stored. Only a count and one thumbnail are kept per
+     *  member (CabinMemberRepositoryImpl), so earlier crops can't be listed one by one. */
+    val savedSamples: Int = 0,
+    val savedThumbnail: String? = null,
     val rejectionMessage: String? = null,
     val isProcessing: Boolean = false,
     /** The plan's cabin-member cap, set only when a new member can't be added because it's reached. */
     val planCap: Int? = null
 ) {
-    val canFinish: Boolean get() = acceptedSamples.size >= MIN_SAMPLES
+    val totalSamples: Int get() = savedSamples + acceptedSamples.size
+    val canFinish: Boolean get() = totalSamples >= MIN_SAMPLES
+    val remaining: Int get() = (MIN_SAMPLES - totalSamples).coerceAtLeast(0)
 
     companion object { const val MIN_SAMPLES = 3 }
 }
@@ -63,7 +69,9 @@ class EnrollMemberViewModel @Inject constructor(
                 step = EnrollStep.CAPTURE,
                 name = existingMember.name,
                 relationship = existingMember.relationship.orEmpty(),
-                memberId = existingMember.id
+                memberId = existingMember.id,
+                savedSamples = existingMember.sampleCount,
+                savedThumbnail = existingMember.thumbnailPath
             )
         } else {
             viewModelScope.launch { refreshPlanCap() }

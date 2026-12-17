@@ -208,17 +208,23 @@ private fun ColumnScope.CaptureStep(
 
     Spacer(Modifier.height(20.dp))
     Text(
-        "${state.acceptedSamples.size} of ${EnrollUiState.MIN_SAMPLES}+ good photos",
+        if (state.savedSamples > 0) {
+            "${state.totalSamples} photos (${state.savedSamples} saved earlier" +
+                (if (state.acceptedSamples.isNotEmpty()) ", ${state.acceptedSamples.size} new)" else ")")
+        } else {
+            "${state.totalSamples} of ${EnrollUiState.MIN_SAMPLES}+ good photos"
+        },
         style = MaterialTheme.typography.labelLarge
     )
     Spacer(Modifier.height(8.dp))
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        state.savedThumbnail?.let { path -> item(key = "saved") { SampleThumbnail(path) } }
         items(state.acceptedSamples) { path -> SampleThumbnail(path) }
     }
 
     Spacer(Modifier.weight(1f))
     Button(onClick = onDone, enabled = state.canFinish, modifier = Modifier.fillMaxWidth()) {
-        Text(if (state.canFinish) "Done" else "Add ${EnrollUiState.MIN_SAMPLES - state.acceptedSamples.size} more")
+        Text(if (state.canFinish) "Done" else "Add ${state.remaining} more")
     }
 }
 
