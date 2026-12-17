@@ -3,6 +3,18 @@ package com.amit.emopal.presentation.plans
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.RemoveCircleOutline
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.ui.Alignment
+import com.amit.emopal.presentation.components.EmoCard
+import com.amit.emopal.presentation.components.EmoChip
+import com.amit.emopal.presentation.components.EmoPill
+import com.amit.emopal.presentation.components.EmoTopBar
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -77,12 +89,8 @@ fun PlansScreen(
         }
     }
     Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Plans") },
-                navigationIcon = { TextButton(onClick = onBack) { Text("← Back") } }
-            )
-        },
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = { EmoTopBar(title = "Plans", onBack = onBack) },
         snackbarHost = { SnackbarHost(snackbar) }
     ) { padding ->
         Column(
@@ -94,8 +102,8 @@ fun PlansScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = !state.yearly, onClick = { onYearly(false) }, label = { Text("Monthly") })
-                FilterChip(selected = state.yearly, onClick = { onYearly(true) }, label = { Text("Yearly") })
+                EmoChip("Monthly", selected = !state.yearly, onClick = { onYearly(false) })
+                EmoChip("Yearly", selected = state.yearly, onClick = { onYearly(true) })
             }
             for (card in state.cards) PlanCardView(card, state.yearly, onBuy = { onBuy(card.plan) })
             Spacer(Modifier.height(16.dp))
@@ -105,19 +113,25 @@ fun PlansScreen(
 
 @Composable
 private fun PlanCardView(card: PlanCard, yearly: Boolean, onBuy: () -> Unit) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = ShellElevated)
+    val colors = MaterialTheme.colorScheme
+    EmoCard(
+        border = if (card.isCurrent) colors.primary else colors.outlineVariant,
+        color = if (card.isCurrent) colors.surfaceContainer else colors.surfaceContainerLow,
+        contentPadding = PaddingValues(20.dp)
     ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(card.plan.label(), style = MaterialTheme.typography.titleLarge)
-                if (card.isCurrent) Text("Current plan", style = MaterialTheme.typography.labelLarge, color = Glow)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(card.plan.label(), style = MaterialTheme.typography.headlineSmall)
+                if (card.isCurrent) EmoPill("CURRENT PLAN", emphasis = true)
             }
-            Text(card.price, style = MaterialTheme.typography.titleMedium, color = Glow)
-            Text(card.plan.tagline(), style = MaterialTheme.typography.bodySmall, color = InkMuted)
+            Text(card.plan.tagline(), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            Text(card.price, style = MaterialTheme.typography.headlineLarge, color = colors.primary)
             Spacer(Modifier.height(4.dp))
-            for (row in card.rows) Text(row, style = MaterialTheme.typography.bodyMedium)
+            for (row in card.rows) BenefitRow(row)
             val label = when (card.action) {
                 CardAction.NONE -> null
                 CardAction.CHOOSE -> "Choose ${card.plan.label()}"
@@ -125,8 +139,39 @@ private fun PlanCardView(card: PlanCard, yearly: Boolean, onBuy: () -> Unit) {
             }
             if (label != null) {
                 Spacer(Modifier.height(8.dp))
-                Button(onClick = onBuy, modifier = Modifier.fillMaxWidth()) { Text(label) }
+                if (card.isCurrent) {
+                    OutlinedButton(onClick = onBuy, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text(label) }
+                } else {
+                    Button(onClick = onBuy, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text(label) }
+                }
             }
+        }
+    }
+}
+
+/** One "feature: value" row. "—" means the plan doesn't include it (dimmed, no check); "✓" is
+ *  just the check; anything else ("10", "basic", "name + 2 places") is shown on the right. */
+@Composable
+private fun BenefitRow(row: String) {
+    val colors = MaterialTheme.colorScheme
+    val feature = row.substringBeforeLast(": ")
+    val value = if (row.contains(": ")) row.substringAfterLast(": ").trim() else ""
+    val included = value != "—"
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
+        Icon(
+            if (included) Icons.Rounded.CheckCircle else Icons.Rounded.RemoveCircleOutline,
+            contentDescription = if (included) "Included" else "Not included",
+            tint = if (included) colors.primary else colors.outlineVariant,
+            modifier = Modifier.padding(top = 2.dp).size(18.dp)
+        )
+        Text(
+            feature,
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (included) colors.onSurface else colors.onSurfaceVariant.copy(alpha = 0.55f),
+            modifier = Modifier.weight(1f)
+        )
+        if (included && value.isNotEmpty() && value != "✓") {
+            Text(value, style = MaterialTheme.typography.labelLarge, color = colors.primary)
         }
     }
 }
