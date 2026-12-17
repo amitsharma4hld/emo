@@ -1,6 +1,15 @@
 package com.amit.emopal.presentation.cabinmembers
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.outlined.AddAPhoto
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.ui.text.style.TextOverflow
+import com.amit.emopal.presentation.components.EmoCard
+import com.amit.emopal.presentation.components.EmoPill
+import com.amit.emopal.presentation.components.EmoTopBar
+import com.amit.emopal.presentation.components.InitialAvatar
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -116,40 +125,56 @@ fun CabinMembersScreen(
     }
 
     Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Cabin members") },
-                navigationIcon = { TextButton(onClick = onBack) { Text("← Back") } }
-            )
-        },
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = { EmoTopBar(title = "Cabin members", onBack = onBack) },
         floatingActionButton = {
-            FloatingActionButton(onClick = onAddMember) { Icon(Icons.Default.Add, contentDescription = "Add member") }
+            ExtendedFloatingActionButton(
+                onClick = onAddMember,
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                icon = { Icon(Icons.Default.PersonAdd, contentDescription = null) },
+                text = { Text("Add cabin member", style = MaterialTheme.typography.labelLarge) }
+            )
         }
     ) { padding ->
-        if (members.isEmpty()) {
-            Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
-                Text(
-                    "Nobody enrolled yet. Add a member and EMO can tell who's in the cabin.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(32.dp)
-                )
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize().padding(padding),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                items(members, key = { it.id }) { member ->
-                    MemberRow(
-                        member = member,
-                        needsFace = member.id in needsFace,
-                        onRename = { editing = member },
-                        onAddSamples = { onAddSamples(member) },
-                        onDelete = { confirmDelete = member }
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(padding),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item(key = "header") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        if (members.isEmpty()) "Nobody enrolled yet" else "${members.size} enrolled",
+                        style = MaterialTheme.typography.titleMedium
                     )
+                    EmoCard(color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f), border = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Outlined.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                            Text(
+                                "Face data stays on this phone — nothing is uploaded to the cloud.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                    if (members.isEmpty()) {
+                        Text(
+                            "Add a member and EMO can tell who's in the cabin.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
+            }
+            items(members, key = { it.id }) { member ->
+                MemberRow(
+                    member = member,
+                    needsFace = member.id in needsFace,
+                    onRename = { editing = member },
+                    onAddSamples = { onAddSamples(member) },
+                    onDelete = { confirmDelete = member }
+                )
             }
         }
     }
@@ -159,37 +184,44 @@ fun CabinMembersScreen(
 private fun MemberRow(member: CabinMember, needsFace: Boolean, onRename: () -> Unit, onAddSamples: () -> Unit, onDelete: () -> Unit) {
     // Name and details get the full width; the actions sit underneath. With all three buttons
     // on the same row the name column was squeezed to a letter or two per line.
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        MemberThumbnail(member.thumbnailPath)
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(member.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
-            Text(
-                listOfNotNull(member.relationship, "${member.sampleCount} photo${if (member.sampleCount == 1) "" else "s"}")
-                    .joinToString(" · "),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1
-            )
-            if (needsFace) {
-                TextButton(onClick = onAddSamples) {
-                    Text("Face not on this phone — Register face", color = MaterialTheme.colorScheme.error)
+    EmoCard {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            MemberThumbnail(member.thumbnailPath, member.name)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        member.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    member.relationship?.takeIf { it.isNotBlank() }?.let { EmoPill(it.uppercase()) }
                 }
+                Text(
+                    "${member.sampleCount} photo${if (member.sampleCount == 1) "" else "s"}" +
+                        if (needsFace) " · Face not on this phone" else "",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (needsFace) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
             }
-            Row {
-                TextButton(onClick = onAddSamples) { Text("Add photo") }
-                TextButton(onClick = onRename) { Text("Rename") }
-                TextButton(onClick = onDelete) { Text("Forget") }
+        }
+        Spacer(Modifier.height(4.dp))
+        Row {
+            TextButton(onClick = onAddSamples) {
+                Icon(Icons.Outlined.AddAPhoto, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(if (needsFace) "Register face" else "Add photo")
             }
+            TextButton(onClick = onRename) { Text("Rename") }
+            TextButton(onClick = onDelete) { Text("Forget", color = MaterialTheme.colorScheme.error) }
         }
     }
 }
 
 @Composable
-private fun MemberThumbnail(path: String?, modifier: Modifier = Modifier) {
+private fun MemberThumbnail(path: String?, name: String, modifier: Modifier = Modifier) {
     val bitmap = remember(path) { path?.let { BitmapFactory.decodeFile(it)?.asImageBitmap() } }
     Box(
         modifier = modifier.size(48.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant),
@@ -203,7 +235,7 @@ private fun MemberThumbnail(path: String?, modifier: Modifier = Modifier) {
                 modifier = Modifier.fillMaxSize()
             )
         } else {
-            Icon(Icons.Default.Person, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            InitialAvatar(name, size = 48.dp)
         }
     }
 }
