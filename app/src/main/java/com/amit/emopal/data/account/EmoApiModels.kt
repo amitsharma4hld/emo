@@ -24,6 +24,7 @@ data class ProfilePatch(
 
 @Serializable internal data class RegionBody(val state: String, val city: String)
 @Serializable internal data class DeviceBody(val fcmToken: String, val appVersion: String)
+@Serializable internal data class ForgetDeviceBody(val fcmToken: String)
 @Serializable internal data class VerifyBody(val purchaseToken: String)
 @Serializable internal data class PushBody(val records: List<SyncRecord>)
 @Serializable internal data class ProblemBody(

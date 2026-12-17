@@ -48,6 +48,9 @@ interface SyncStore : FaceFlags {
     fun setRestoreChoice(uid: String, restore: Boolean)
     /** A sign-out / delete started but its wipe may not have finished. Written synchronously. */
     fun wipePending(): Boolean
+    /** When this phone last compared its uploads with the server's full copy (0 = never). */
+    fun serverCheckedAt(uid: String): Long
+    fun setServerCheckedAt(uid: String, at: Long)
     fun setWipePending(pending: Boolean)
 }
 
@@ -71,6 +74,8 @@ class PrefsSyncStore(private val prefs: SharedPreferences) : SyncStore {
         if (prefs.contains("restore:$uid")) prefs.getBoolean("restore:$uid", false) else null
     override fun setRestoreChoice(uid: String, restore: Boolean) { prefs.edit().putBoolean("restore:$uid", restore).commit() }
     override fun wipePending() = prefs.getBoolean(KEY_WIPE_PENDING, false)
+    override fun serverCheckedAt(uid: String) = prefs.getLong("serverChecked:$uid", 0L)
+    override fun setServerCheckedAt(uid: String, at: Long) { prefs.edit().putLong("serverChecked:$uid", at).apply() }
     override fun setWipePending(pending: Boolean) { prefs.edit().putBoolean(KEY_WIPE_PENDING, pending).commit() }
     override fun pulledFaceRegistered(uuid: String) = prefs.getBoolean("face:$uuid", false)
     override fun setPulledFaceRegistered(uuid: String, value: Boolean?) {
@@ -128,6 +133,8 @@ class SyncRepository(
     private val owner: SyncOwnerGuard = SyncOwnerGuard(store, wiper, { auth.uid.value }, log),
     /** Best-effort clean-up after a sign-out wipe (the FCM token); never blocks or fails sign-out. */
     private val afterSignOut: suspend () -> Unit = {},
+    /** Best-effort, while still signed in: the server forgets this phone's push token. Bounded; never fails sign-out. */
+    private val beforeSignOut: suspend () -> Unit = {},
 ) {
     /** Applied in this order, so a person lands before the facts that point at it. */
     private val sources = sources.sortedBy { if (it.kind == SyncKinds.MEMORY_FACT) 1 else 0 }
@@ -161,7 +168,13 @@ class SyncRepository(
         // Another account's data (or writes that landed after a wipe) is never mixed or uploaded.
         // From here on the local data is this account's (no owner at all = pre-accounts data, adopted by the first).
         owner.ensureOwner(uid)
-        if (!store.hasSynced(uid)) firstSync(uid, allowPrompt)?.let { return@withLock it }
+        if (!store.hasSynced(uid)) {
+            firstSync(uid, allowPrompt)?.let { return@withLock it }
+            store.setServerCheckedAt(uid, clock()) // the first sync just compared everything
+        }
+        if (clock() - store.serverCheckedAt(uid) >= SERVER_CHECK_INTERVAL_MS) {
+            checkServerCopy(uid)?.let { return@withLock it }
+        }
 
         // 1. Record local edits first, so a pulled record only wins if it's newer than them.
         val diff = SyncEngine.diff(sources.flatMap { it.rows() }, stateDao.all().map { it.toDomain() }, serverNow())
@@ -188,6 +201,34 @@ class SyncRepository(
             pushBatch(batch, uid)?.let { return@withLock it }
         }
         SyncResult.Ok
+    }
+
+    /**
+     * Once a day: reads the server's whole copy and marks for upload anything this phone pushed that the
+     * server no longer has, or has only in an older version (a database restored from a backup). The diff
+     * then sends those again. A local deletion the server never had is left alone. Null to carry on.
+     */
+    private suspend fun checkServerCopy(uid: String): SyncResult? {
+        val server = HashMap<Pair<String, String>, Long>()
+        var since: String? = null
+        while (true) {
+            val page = ok(backend.syncPull(since), uid) { return it }
+            noteServerTime(page)
+            if (stuck(page, since)) return SyncResult.Failed("server paging did not advance")
+            for (r in page.records) server[r.kind to r.id] = SyncTime.parse(r.updatedAt) ?: 0L
+            since = page.nextSince ?: since
+            if (!page.more) break
+        }
+        var missing = 0
+        for (st in stateDao.all()) {
+            if (!st.pushed || st.kind !in byKind) continue
+            val theirs = server[st.kind to st.uuid]
+            val lost = if (theirs == null) !st.deleted else theirs < st.updatedAt
+            if (lost) { stateDao.markUnpushed(st.kind, st.uuid); missing++ }
+        }
+        if (missing > 0) log("sync: the server was missing $missing record(s); sending them again")
+        store.setServerCheckedAt(uid, clock())
+        return null
     }
 
     private fun serverNow() = clock() + serverOffsetMs
@@ -429,8 +470,12 @@ class SyncRepository(
      * Signs out (the companion stops as the account leaves Active) and wipes this phone's personal data.
      * The wipe is marked pending first, so a crash in between is finished by [finishPendingWipe] / the next sync.
      */
-    suspend fun signOutAnyway() {
+    suspend fun signOutAnyway(forgetDevice: Boolean = true) {
         abortRestorePrompt()
+        if (forgetDevice) {
+            runCatching { withTimeoutOrNull(BEFORE_SIGN_OUT_TIMEOUT_MS) { beforeSignOut() } }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+        }
         mutex.withLock {
             store.setWipePending(true)
             auth.signOut()
@@ -461,16 +506,19 @@ class SyncRepository(
         val uid = auth.uid.value ?: return false
         val result = backend.deleteAccount()
         if (auth.uid.value != uid || result !is ApiResult.Ok) return false
-        signOutAnyway()
+        signOutAnyway(forgetDevice = false) // the server removed the account's devices with it
         return true
     }
 
     companion object {
         private const val TAG = "EmoSync"
         const val MAX_BATCH = 500
+        /** How often [checkServerCopy] reads the server's full copy. */
+        const val SERVER_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000L
         const val MAX_PAYLOAD_BYTES = 8 * 1024
         const val SIGN_OUT_SYNC_TIMEOUT_MS = 20_000L
         const val AFTER_SIGN_OUT_TIMEOUT_MS = 5_000L
+        const val BEFORE_SIGN_OUT_TIMEOUT_MS = 5_000L
         /** Most extra pushes spent finding records the server refuses as invalid, per batch. */
         const val MAX_SPLIT_PUSHES = 32
         private const val CLOCK_SKEW = "CLOCK_SKEW"

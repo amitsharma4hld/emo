@@ -41,6 +41,10 @@ class EmoApi(baseUrl: String, http: OkHttpClient, private val auth: AuthSession)
     suspend fun putDevice(fcmToken: String, appVersion: String): ApiResult<Unit> =
         call("PUT", "/v1/me/device", json.encodeToString(DeviceBody.serializer(), DeviceBody(fcmToken, appVersion)), null)
 
+    /** Sign-out: the server stops sending this account's pushes to [fcmToken]. */
+    suspend fun forgetDevice(fcmToken: String): ApiResult<Unit> =
+        call("DELETE", "/v1/me/device", json.encodeToString(ForgetDeviceBody.serializer(), ForgetDeviceBody(fcmToken)), null)
+
     override suspend fun deleteAccount(): ApiResult<Unit> = call("DELETE", "/v1/me", null, null)
 
     override suspend fun verifyPurchase(token: String): ApiResult<Me> =

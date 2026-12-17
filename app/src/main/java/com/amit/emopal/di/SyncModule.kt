@@ -121,6 +121,12 @@ object SyncModule {
         wiper = wiper,
         clock = System::currentTimeMillis,
         owner = owner,
+        beforeSignOut = {
+            // Only the token this phone registered for this account (DeviceRegistrar's record of it).
+            val reg = context.getSharedPreferences(DeviceRegistrar.NAME, Context.MODE_PRIVATE)
+            val token = reg.getString("token", null)
+            if (token != null && reg.getString("uid", null) == auth.uid.value) api.forgetDevice(token)
+        },
         afterSignOut = {
             // Stop pushes for the signed-out account reaching this phone (best effort; FirebaseApp may not exist).
             if (auth.configured) runCatching { FirebaseMessaging.getInstance().deleteToken().await() }

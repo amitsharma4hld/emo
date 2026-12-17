@@ -130,4 +130,7 @@ class FakeSyncStateDao : SyncStateDao {
         val r = rows[kind to uuid] ?: return
         if (r.updatedAt == updatedAt && r.deleted == deleted) rows[kind to uuid] = r.copy(pushed = true)
     }
+    override suspend fun markUnpushed(kind: String, uuid: String) {
+        rows[kind to uuid]?.let { rows[kind to uuid] = it.copy(pushed = false) }
+    }
 }

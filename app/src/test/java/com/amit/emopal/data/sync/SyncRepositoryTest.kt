@@ -87,6 +87,9 @@ class SyncRepositoryTest {
         val flags = mutableMapOf<String, Boolean>()
         val choices = mutableMapOf<String, Boolean>()
         var wipePendingFlag = false
+        val checked = mutableMapOf<String, Long>()
+        override fun serverCheckedAt(uid: String) = checked[uid] ?: 0L
+        override fun setServerCheckedAt(uid: String, at: Long) { checked[uid] = at }
         override fun restoreChoice(uid: String) = choices[uid]
         override fun setRestoreChoice(uid: String, restore: Boolean) { choices[uid] = restore }
         override fun wipePending() = wipePendingFlag
@@ -100,7 +103,7 @@ class SyncRepositoryTest {
         override fun setPending(records: List<SyncRecord>) { pendingRecords = records }
         override fun pulledFaceRegistered(uuid: String) = flags[uuid] ?: false
         override fun setPulledFaceRegistered(uuid: String, value: Boolean?) { if (value == null) flags.remove(uuid) else flags[uuid] = value }
-        fun clear() { synced.clear(); since.clear(); ownerUid = null; pendingRecords = emptyList(); flags.clear(); choices.clear(); wipePendingFlag = false }
+        fun clear() { synced.clear(); since.clear(); ownerUid = null; pendingRecords = emptyList(); flags.clear(); choices.clear(); wipePendingFlag = false; checked.clear() }
     }
 
     private class FakeWipe(val store: MemStore, val stateDao: FakeSyncStateDao, val source: FakeSource) : LocalWipe {
@@ -126,7 +129,101 @@ class SyncRepositoryTest {
     private fun page(vararg records: SyncRecord, more: Boolean = false, next: String? = "c1") =
         ApiResult.Ok(PullResult(records.toList(), "now", more, next))
 
-    private fun alreadySynced() { store.synced += "u1"; store.since["u1"] = "c0"; store.ownerUid = "u1" }
+    private fun alreadySynced() { store.synced += "u1"; store.since["u1"] = "c0"; store.ownerUid = "u1"; store.checked["u1"] = now }
+
+    // --- Sign-out tells the server to forget this phone's notification token, while still signed in. ---
+
+    @Test fun sign_out_forgets_the_device_while_still_signed_in_but_delete_account_does_not() = runTest {
+        alreadySynced()
+        val order = mutableListOf<String>()
+        fun repoWithHook() = SyncRepository(auth, accountState, backend, stateDao, listOf(source), store, wipe, clock = { now },
+            log = { logs += it }, beforeSignOut = { order += "forget:signedIn=${auth.uid.value != null}" })
+        repoWithHook().signOutAnyway()
+        assertEquals(listOf("forget:signedIn=true"), order)
+        assertEquals(1, auth.signedOut)
+        order.clear(); auth.uid.value = "u1"
+        assertTrue(repoWithHook().deleteAccount())
+        assertTrue("the server already removed the account and its devices", order.isEmpty())
+    }
+
+    @Test fun a_hanging_or_failing_forget_never_blocks_sign_out() = runTest {
+        alreadySynced()
+        SyncRepository(auth, accountState, backend, stateDao, listOf(source), store, wipe, clock = { now }, log = { logs += it },
+            beforeSignOut = { kotlinx.coroutines.awaitCancellation() }).signOutAnyway()
+        assertEquals(1, auth.signedOut)
+        auth.uid.value = "u1"
+        SyncRepository(auth, accountState, backend, stateDao, listOf(source), store, wipe, clock = { now }, log = { logs += it },
+            beforeSignOut = { error("offline") }).signOutAnyway()
+        assertEquals(2, auth.signedOut)
+    }
+
+    // --- Daily check of the server's copy: a server restored from a backup gets this phone's data again. ---
+
+    private var clockMs = now
+    private fun clockedRepo() = SyncRepository(auth, accountState, backend, stateDao, listOf(source), store, wipe, clock = { clockMs }, log = { logs += it })
+
+    /** Syncs "a" and "b" so both are pushed, then moves the clock past the daily check. */
+    private suspend fun twoPushedThenADayLater(r: SyncRepository) {
+        alreadySynced()
+        source.rows["a"] = "one"
+        source.rows["b"] = "two"
+        assertEquals(SyncResult.Ok, r.sync())
+        assertTrue(stateDao.rows.values.all { it.pushed })
+        backend.calls.clear(); backend.pushed.clear()
+        clockMs = now + SyncRepository.SERVER_CHECK_INTERVAL_MS
+    }
+
+    @Test fun records_the_server_lost_are_pushed_again_at_the_daily_check() = runTest {
+        val r = clockedRepo()
+        twoPushedThenADayLater(r)
+        // The full read (since = null) finds only "b": the server forgot "a".
+        backend.pages += page(rec("b", "two", SyncTime.format(now)), next = "c9")
+        assertEquals(SyncResult.Ok, r.sync())
+        assertEquals("pull:null", backend.calls.first())
+        assertEquals(listOf("a"), backend.pushed.map { it.id })
+        assertEquals(now + SyncRepository.SERVER_CHECK_INTERVAL_MS, store.checked["u1"])
+    }
+
+    @Test fun a_server_copy_older_than_what_this_phone_pushed_is_pushed_again() = runTest {
+        val r = clockedRepo()
+        twoPushedThenADayLater(r)
+        backend.pages += page(rec("a", "one", "2026-12-01T00:00:00Z"), rec("b", "two", SyncTime.format(now)))
+        assertEquals(SyncResult.Ok, r.sync())
+        assertEquals(listOf("a"), backend.pushed.map { it.id })
+    }
+
+    @Test fun a_complete_server_pushes_nothing_and_the_check_waits_a_day() = runTest {
+        val r = clockedRepo()
+        twoPushedThenADayLater(r)
+        backend.pages += page(rec("a", "one", SyncTime.format(now)), rec("b", "two", SyncTime.format(now)))
+        assertEquals(SyncResult.Ok, r.sync())
+        assertTrue(backend.pushed.isEmpty())
+        backend.calls.clear()
+        clockMs += SyncRepository.SERVER_CHECK_INTERVAL_MS - 1
+        assertEquals(SyncResult.Ok, r.sync())
+        assertTrue("no second full read within a day", "pull:null" !in backend.calls)
+    }
+
+    @Test fun a_local_deletion_the_server_never_had_is_not_pushed_again() = runTest {
+        val r = clockedRepo()
+        twoPushedThenADayLater(r)
+        source.rows.remove("a")
+        clockMs = now // delete "a" and push its tombstone before the check is due
+        assertEquals(SyncResult.Ok, r.sync())
+        backend.calls.clear(); backend.pushed.clear()
+        clockMs = now + SyncRepository.SERVER_CHECK_INTERVAL_MS
+        backend.pages += page(rec("b", "two", SyncTime.format(now)))
+        assertEquals(SyncResult.Ok, r.sync())
+        assertTrue(backend.pushed.isEmpty())
+    }
+
+    @Test fun a_failed_check_is_retried_on_the_next_sync() = runTest {
+        val r = clockedRepo()
+        twoPushedThenADayLater(r)
+        backend.pages += ApiResult.Unavailable("HTTP 503")
+        assertTrue(r.sync() is SyncResult.Failed)
+        assertEquals(now, store.checked["u1"])
+    }
 
     @Test fun pulls_every_page_before_pushing_and_keeps_the_cursor() = runTest {
         alreadySynced()
