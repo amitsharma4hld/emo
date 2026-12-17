@@ -78,6 +78,14 @@ class CompanionService : Service() {
         // runtime permission for is a hard SecurityException on Android 14+, not a soft no-op —
         // this can start before the user has answered the permission prompt, so only ask for the
         // types we can actually back right now.
+        // With neither permission (a fresh install, or one revoked) the type would be "none", which
+        // Android 14+ refuses with a crash. Nothing to listen with anyway: stop until a screen
+        // starts us again once a permission is granted.
+        if (!canRunInForeground(Build.VERSION.SDK_INT, hasPermission(Manifest.permission.CAMERA),
+                hasPermission(Manifest.permission.RECORD_AUDIO))) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(), foregroundTypes())
         // A stale start (sticky restart, old pending intent) must not listen for an account that
         // isn't allowed. startForeground ran first because skipping it after startForegroundService crashes.
@@ -190,8 +198,17 @@ class CompanionService : Service() {
         private const val NOTIFICATION_ID = 2001
         private const val WORK_NAME_CAR_CONNECT = "car_connect"
 
-        fun start(context: Context) =
+        /** Starts listening, if there is anything to listen with yet (see [canRunInForeground]). */
+        fun start(context: Context) {
+            fun granted(p: String) = ContextCompat.checkSelfPermission(context, p) == PackageManager.PERMISSION_GRANTED
+            if (!canRunInForeground(Build.VERSION.SDK_INT, granted(Manifest.permission.CAMERA), granted(Manifest.permission.RECORD_AUDIO))) return
             context.startForegroundService(Intent(context, CompanionService::class.java))
+        }
+
+        /** On Android 14+ a foreground service needs a type, and ours come only from the camera and
+         *  microphone permissions: with neither, starting it is a crash. */
+        fun canRunInForeground(sdk: Int, camera: Boolean, microphone: Boolean): Boolean =
+            sdk < Build.VERSION_CODES.UPSIDE_DOWN_CAKE || camera || microphone
 
         fun stop(context: Context) =
             context.stopService(Intent(context, CompanionService::class.java))
