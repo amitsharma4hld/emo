@@ -1,6 +1,14 @@
 package com.amit.emopal.presentation.usage
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import com.amit.emopal.presentation.components.EmoCard
+import com.amit.emopal.presentation.components.EmoChip
+import com.amit.emopal.presentation.components.EmoTopBar
+import com.amit.emopal.presentation.theme.Mono
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -87,28 +95,24 @@ fun UsageRoute(viewModel: UsageViewModel = hiltViewModel(), onBack: () -> Unit) 
     UsageScreen(state = state, onSelect = viewModel::select, onBack = onBack)
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun UsageScreen(state: UsageUiState, onSelect: (UsagePeriod) -> Unit, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
     Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Usage & cost") },
-                navigationIcon = { TextButton(onClick = onBack) { Text("← Back") } }
-            )
-        }
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = { EmoTopBar(title = "Usage & cost", onBack = onBack) }
     ) { padding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 8.dp)
+                .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (p in UsagePeriod.entries) {
-                    FilterChip(selected = p == state.period, onClick = { onSelect(p) }, label = { Text(p.label) })
+                    EmoChip(p.label, selected = p == state.period, onClick = { onSelect(p) })
                 }
             }
             Spacer(Modifier.height(16.dp))
@@ -129,14 +133,16 @@ fun UsageScreen(state: UsageUiState, onSelect: (UsagePeriod) -> Unit, onBack: ()
 @Composable
 private fun UsageContent(s: UsageSummary) {
     // Hero: the one number someone opening this page wants.
-    Text("Spent on voice conversations · ${s.period.label.lowercase()}", style = MaterialTheme.typography.bodySmall, color = InkMuted)
-    Text(rupees(s.costUsd), fontSize = 44.sp, fontWeight = FontWeight.Light, color = Ink)
-    Text(
-        "${dollars(s.costUsd)} · ${s.sessions} conversation${if (s.sessions == 1) "" else "s"} · " +
-            "${minutes(s.talkMinutes)} · ${s.turns} replies · ${s.toolCalls} actions",
-        style = MaterialTheme.typography.bodySmall, color = InkMuted
-    )
-    Spacer(Modifier.height(16.dp))
+    EmoCard(color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f), border = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f), contentPadding = PaddingValues(20.dp)) {
+        Text("Spent on voice conversations · ${s.period.label.lowercase()}", style = MaterialTheme.typography.bodySmall, color = InkMuted)
+        Text(rupees(s.costUsd), fontSize = 44.sp, fontFamily = Mono, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+        Text(
+            "${dollars(s.costUsd)} · ${s.sessions} conversation${if (s.sessions == 1) "" else "s"} · " +
+                "${minutes(s.talkMinutes)} · ${s.turns} replies · ${s.toolCalls} actions",
+            style = MaterialTheme.typography.bodySmall, color = InkMuted
+        )
+    }
+    Spacer(Modifier.height(12.dp))
 
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         StatTile("Per conversation", s.avgPerSessionUsd, Modifier.weight(1f))
@@ -152,11 +158,12 @@ private fun UsageContent(s: UsageSummary) {
 
     Spacer(Modifier.height(24.dp))
     Section("Last 7 days")
-    DailyBars(s.lastDays)
+    EmoCard { DailyBars(s.lastDays) }
 
     Spacer(Modifier.height(24.dp))
     Section("Where it goes")
     val total = s.breakdown.sumOf { it.second }
+    EmoCard {
     for ((part, usd) in s.breakdown) {
         val share = if (total > 0) usd / total else 0.0
         Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
@@ -169,11 +176,14 @@ private fun UsageContent(s: UsageSummary) {
             Text(part.detail, style = MaterialTheme.typography.bodySmall, color = InkMuted, modifier = Modifier.padding(top = 2.dp))
         }
     }
+    }
 
     if (s.recent.isNotEmpty()) {
         Spacer(Modifier.height(24.dp))
         Section("Recent conversations")
-        for (session in s.recent) SessionRow(session)
+        EmoCard(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
+            for (session in s.recent) SessionRow(session)
+        }
     }
 
     Spacer(Modifier.height(24.dp))
@@ -190,7 +200,7 @@ private fun UsageContent(s: UsageSummary) {
 
 @Composable
 private fun Section(title: String) {
-    Text(title.uppercase(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary,
+    Text(title.uppercase(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(bottom = 8.dp))
 }
 
@@ -198,12 +208,13 @@ private fun Section(title: String) {
 private fun StatTile(label: String, usd: Double?, modifier: Modifier = Modifier, note: String? = null) {
     Column(
         modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(ShellElevated)
+            .clip(MaterialTheme.shapes.large)
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.large)
             .padding(14.dp)
     ) {
         Text(label, style = MaterialTheme.typography.bodySmall, color = InkMuted)
-        Text(usd?.let(::rupees) ?: "—", fontSize = 22.sp, color = Ink)
+        Text(usd?.let(::rupees) ?: "—", fontSize = 22.sp, fontFamily = Mono, fontWeight = FontWeight.SemiBold, color = Ink)
         Text(listOfNotNull(usd?.let(::dollars), note).joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = InkMuted)
     }
 }
@@ -303,6 +314,6 @@ private fun SessionRow(s: UsageSession) {
             )
         }
         Spacer(Modifier.width(8.dp))
-        Text(rupees(s.costUsd), style = MaterialTheme.typography.bodyLarge, color = Ink)
+        Text(rupees(s.costUsd), style = MaterialTheme.typography.bodyLarge, fontFamily = Mono, color = Ink)
     }
 }
