@@ -429,14 +429,14 @@ private fun VoiceDock(talking: Boolean, muted: Boolean, onTalk: () -> Unit, onTo
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
-            modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 modifier = Modifier
                     .weight(1f)
-                    .heightIn(min = 48.dp)
+                    .heightIn(min = 40.dp)
                     .clip(CircleShape)
                     .clickable(onClickLabel = if (talking) "End conversation" else "Talk to EMO", onClick = onTalk)
                     .padding(horizontal = 12.dp),
@@ -461,11 +461,11 @@ private fun VoiceDock(talking: Boolean, muted: Boolean, onTalk: () -> Unit, onTo
                     if (muted) MaterialTheme.colorScheme.primary.copy(alpha = 0.4f) else MaterialTheme.colorScheme.outlineVariant
                 ),
                 modifier = Modifier
-                    .heightIn(min = 48.dp)
+                    .heightIn(min = 40.dp)
                     .semantics { stateDescription = if (muted) "Wake word muted" else "Wake word on" }
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
