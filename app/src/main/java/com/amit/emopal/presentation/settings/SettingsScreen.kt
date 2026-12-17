@@ -200,7 +200,7 @@ fun SettingsScreen(
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (option in ConversationLanguage.entries) {
-                        EmoChip(option.label, selected = option == language, onClick = { onLanguageChange(option) })
+                        EmoChip(option.chipLabel, selected = option == language, onClick = { onLanguageChange(option) })
                     }
                 }
             }
@@ -307,3 +307,9 @@ fun SettingsScreen(
         }
     }
 }
+
+/** The Hindi setting is also what onboarding's "Hinglish" saves (LanguageChoice.HINGLISH): EMO
+ *  follows Hindi, English or a mix turn by turn, the setting only steers the recognizer. Settings
+ *  says so. UI only: the prompt still reads [ConversationLanguage.label]. */
+private val ConversationLanguage.chipLabel: String
+    get() = if (this == ConversationLanguage.HINDI) "Hindi / Hinglish" else label
