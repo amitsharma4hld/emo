@@ -40,9 +40,25 @@ data class HomeUiState(
     /** What EMO has up on screen above its face, until [HomeIntent.CloseScreenCard], a
      *  `closeScreen` tool call, or the car starting to move takes it down. See [ScreenCard]. */
     val screenCard: ScreenCard? = null,
-    /** "Mute" on the voice dock: "Hey EMO" is ignored until unmuted. Tap to talk still works. */
-    val wakeWordMuted: Boolean = false
+    /** The mute in force, set from the dock or by voice: EMO ignores "Hey EMO" and doesn't start
+     *  talking by itself until it ends. Tap to talk still works. */
+    val mute: com.amit.emopal.domain.service.MuteController.Mute? = null
 )
+
+/** What the dock's Mute offers: a tap takes the first, a long press shows them all. */
+data class MuteChoice(val minutes: Int, val label: String)
+
+val MuteChoices = listOf(MuteChoice(5, "5 min"), MuteChoice(20, "20 min"), MuteChoice(60, "1 hr"), MuteChoice(1440, "1 day"))
+
+/** "4:59" under an hour, "23h 59m" from an hour up. Rounds up, so it never shows 0:00 while muted. */
+fun muteTimeLeft(remainingMs: Long): String {
+    val s = ((remainingMs.coerceAtLeast(0) + 999) / 1000)
+    return if (s >= 3600) "${s / 3600}h ${(s % 3600) / 60}m" else "${s / 60}:${"%02d".format(s % 60)}"
+}
+
+/** How much of the ring around Mute is still drawn: 1 when just muted, 0 when it ends. */
+fun muteRingFraction(remainingMs: Long, totalMs: Long): Float =
+    if (totalMs <= 0) 0f else (remainingMs.toFloat() / totalMs).coerceIn(0f, 1f)
 
 enum class ConversationStatus { LISTENING, SPEAKING }
 
@@ -57,7 +73,8 @@ sealed interface HomeIntent {
     data object ReactionShown : HomeIntent
     data object SystemSettingsRequestShown : HomeIntent
     data object CloseScreenCard : HomeIntent
-    data object ToggleWakeWordMute : HomeIntent
+    data class MuteFor(val minutes: Int) : HomeIntent
+    data object Unmute : HomeIntent
     /** The Navigate button on a route card — same path as saying "take me there". */
     data class NavigateTo(val destination: String) : HomeIntent
 }

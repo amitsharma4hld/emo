@@ -169,7 +169,7 @@ class InitiativeEngineTest {
     }
 }
 
-private class InitiativeTestClock(startAt: Long) : Clock {
+internal class InitiativeTestClock(startAt: Long) : Clock {
     private var current = startAt
     override fun now(): Long = current
 }
@@ -182,7 +182,7 @@ private class FakeDeviceAudioState(
     override fun isMusicPlaying(): Boolean = musicPlaying
 }
 
-private class FakeProactiveStateStore : ProactiveStateStore {
+internal class FakeProactiveStateStore : ProactiveStateStore {
     private var mutedUntil = 0L
     private var notificationAccessAsked = false
     override fun mutedUntil(): Long = mutedUntil

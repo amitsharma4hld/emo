@@ -196,7 +196,7 @@ class HomeViewModel @Inject constructor(
     private var openingSession = false
 
     val uiState: StateFlow<HomeUiState> =
-        combine(observePet(), cabin.observe(), vehicle.observe(), transient, gameController.current) { pet, snapshot, driving, extra, game ->
+        combine(observePet(), cabin.observe(), vehicle.observe(), transient.combine(muteController.state, ::Pair), gameController.current) { pet, snapshot, driving, (extra, mute), game ->
             val base = FaceExpression.forMood(extra.mood, policy.faceIntensity(driving))
             HomeUiState(
                 isLoading = false,
@@ -219,7 +219,7 @@ class HomeViewModel @Inject constructor(
                 game = game,
                 photoCountdown = extra.photoCountdown,
                 screenCard = extra.screenCard,
-                wakeWordMuted = extra.wakeWordMuted
+                mute = mute
             )
         }.stateIn(
             scope = viewModelScope,
@@ -348,8 +348,8 @@ class HomeViewModel @Inject constructor(
             HomeIntent.SystemSettingsRequestShown ->
                 transient.value = transient.value.copy(systemSettingsRequest = null)
             HomeIntent.CloseScreenCard -> closeScreenCard()
-            HomeIntent.ToggleWakeWordMute ->
-                transient.value = transient.value.copy(wakeWordMuted = !transient.value.wakeWordMuted)
+            is HomeIntent.MuteFor -> muteController.mute(intent.minutes * 60_000L)
+            HomeIntent.Unmute -> muteController.unmute()
             is HomeIntent.NavigateTo -> viewModelScope.launch {
                 val result = executeCommand(
                     command = PetCommand.NavigateTo(intent.destination),
@@ -416,7 +416,7 @@ class HomeViewModel @Inject constructor(
             wakeWord.detections().collect {
                 Log.d(TAG, "wake word detected (session open=${session != null}, on screen=${isOnScreen()})")
                 // A conversation opened off screen can't hear anything — see watchAppVisibility.
-                if (!shouldAnswerWakeWord(transient.value.wakeWordMuted, isOnScreen(), session != null)) return@collect
+                if (!shouldAnswerWakeWord(muteController.isMuted(), isOnScreen(), session != null)) return@collect
                 val woke = emoBrain.onInteraction()
                 startTalking(opener = if (woke) WAKE_UP_OPENER else null)
             }
@@ -1201,8 +1201,7 @@ class HomeViewModel @Inject constructor(
         val conversationStatus: ConversationStatus? = null,
         val systemSettingsRequest: SystemSettingsRequest? = null,
         val photoCountdown: Int? = null,
-        val screenCard: ScreenCard? = null,
-        val wakeWordMuted: Boolean = false
+        val screenCard: ScreenCard? = null
     )
 
     private companion object {

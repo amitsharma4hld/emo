@@ -62,6 +62,8 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -303,9 +305,10 @@ fun HomeScreen(
                 if (!moving) {
                     VoiceDock(
                         talking = state.conversationStatus != null,
-                        muted = state.wakeWordMuted,
+                        mute = state.mute,
                         onTalk = { onIntent(HomeIntent.Pet) },
-                        onToggleMute = { onIntent(HomeIntent.ToggleWakeWordMute) }
+                        onMute = { minutes -> onIntent(HomeIntent.MuteFor(minutes)) },
+                        onUnmute = { onIntent(HomeIntent.Unmute) }
                     )
                     Spacer(Modifier.height(16.dp))
                 }
@@ -428,7 +431,13 @@ private fun CappedBanner(onOpenPlans: () -> Unit) {
  * "Hey EMO" until it's tapped again.
  */
 @Composable
-private fun VoiceDock(talking: Boolean, muted: Boolean, onTalk: () -> Unit, onToggleMute: () -> Unit) {
+private fun VoiceDock(
+    talking: Boolean,
+    mute: com.amit.emopal.domain.service.MuteController.Mute?,
+    onTalk: () -> Unit,
+    onMute: (minutes: Int) -> Unit,
+    onUnmute: () -> Unit
+) {
     val mint = MaterialTheme.colorScheme.primary
     // Stitch's pillBorderPulse: while a conversation is open the pill's border turns mint and a
     // mint glow breathes between 10dp at 35% and 18dp at 60%, every 2.4s.
@@ -486,29 +495,136 @@ private fun VoiceDock(talking: Boolean, muted: Boolean, onTalk: () -> Unit, onTo
                     maxLines = 1
                 )
             }
-            Surface(
-                onClick = onToggleMute,
-                shape = CircleShape,
-                color = if (muted) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                contentColor = if (muted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                border = BorderStroke(
-                    1.dp,
-                    if (muted) MaterialTheme.colorScheme.primary.copy(alpha = 0.4f) else MaterialTheme.colorScheme.outlineVariant
-                ),
-                modifier = Modifier
-                    .heightIn(min = 40.dp)
-                    .semantics { stateDescription = if (muted) "Wake word muted" else "Wake word on" }
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(Icons.Outlined.MicOff, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Text(if (muted) "Muted" else "Mute", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+            MuteChip(mute = mute, onMute = onMute, onUnmute = onUnmute)
+        }
+    }
+}
+
+/**
+ * Mute: a tap mutes for 5 minutes (or unmutes), a long press picks 5 min / 20 min / 1 hr / 1 day.
+ * While muted, a mint ring around the chip runs down like a reverse clock and the chip shows the
+ * time left; at zero EMO answers "Hey EMO" again by itself. A voice "mute for 20 minutes" shows
+ * here too: it's the same mute.
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun MuteChip(
+    mute: com.amit.emopal.domain.service.MuteController.Mute?,
+    onMute: (minutes: Int) -> Unit,
+    onUnmute: () -> Unit
+) {
+    val now by androidx.compose.runtime.produceState(System.currentTimeMillis(), mute) {
+        while (mute != null && System.currentTimeMillis() < mute.until) {
+            value = System.currentTimeMillis()
+            kotlinx.coroutines.delay(250)
+        }
+        value = System.currentTimeMillis()
+    }
+    val remaining = mute?.let { it.until - now } ?: 0L
+    val muted = remaining > 0
+    val fraction by animateFloatAsState(
+        if (muted && mute != null) muteRingFraction(remaining, mute.totalMs) else 0f,
+        tween(250, easing = LinearEasing),
+        label = "muteRing"
+    )
+    var choosing by remember { mutableStateOf(false) }
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val mint = MaterialTheme.colorScheme.primary
+    val track = MaterialTheme.colorScheme.outlineVariant
+
+    Box {
+        Row(
+            modifier = Modifier
+                .heightIn(min = 40.dp)
+                .drawWithContent {
+                    drawContent()
+                    // The pill's outline, then the part still left drawn over it in mint, starting at
+                    // the top centre and running clockwise; it shrinks back towards the start.
+                    val stroke = 2.5.dp.toPx()
+                    val inset = stroke / 2
+                    val outline = androidx.compose.ui.graphics.Path().apply {
+                        addRoundRect(
+                            androidx.compose.ui.geometry.RoundRect(
+                                inset, inset, size.width - inset, size.height - inset,
+                                androidx.compose.ui.geometry.CornerRadius(size.height / 2 - inset)
+                            )
+                        )
+                    }
+                    drawPath(outline, if (muted) mint.copy(alpha = 0.18f) else track,
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(if (muted) stroke else 1.dp.toPx()))
+                    if (fraction > 0f) {
+                        val ring = topCentreLoop(size.width, size.height, inset)
+                        val measure = androidx.compose.ui.graphics.PathMeasure().apply { setPath(ring, false) }
+                        val left = androidx.compose.ui.graphics.Path()
+                        measure.getSegment(0f, measure.length * fraction, left, true)
+                        drawPath(left, mint, style = androidx.compose.ui.graphics.drawscope.Stroke(
+                            stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+                    }
                 }
+                .clip(CircleShape)
+                .background(if (muted) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh)
+                .combinedClickable(
+                    onClickLabel = if (muted) "Unmute" else "Mute for 5 minutes",
+                    onLongClickLabel = "Choose how long to mute",
+                    onLongClick = {
+                        haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                        choosing = true
+                    },
+                    onClick = { if (muted) onUnmute() else onMute(MuteChoices.first().minutes) }
+                )
+                .semantics {
+                    stateDescription = if (muted) "Muted, ${muteTimeLeft(remaining)} left" else "Not muted"
+                }
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            val tint = if (muted) mint else MaterialTheme.colorScheme.onSurfaceVariant
+            Icon(Icons.Outlined.MicOff, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
+            Text(
+                if (muted) muteTimeLeft(remaining) else "Mute",
+                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                color = tint,
+                maxLines = 1
+            )
+        }
+        androidx.compose.material3.DropdownMenu(expanded = choosing, onDismissRequest = { choosing = false }) {
+            Text(
+                "Mute EMO for",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+            )
+            MuteChoices.forEach { choice ->
+                androidx.compose.material3.DropdownMenuItem(
+                    text = { Text(choice.label) },
+                    onClick = { choosing = false; onMute(choice.minutes) }
+                )
+            }
+            if (muted) {
+                androidx.compose.material3.DropdownMenuItem(
+                    text = { Text("Unmute now", color = mint) },
+                    onClick = { choosing = false; onUnmute() }
+                )
             }
         }
+    }
+}
+
+/** The pill's outline as one open loop from the top centre, clockwise, back to the top centre. */
+private fun topCentreLoop(w: Float, h: Float, inset: Float): androidx.compose.ui.graphics.Path {
+    val r = h / 2 - inset
+    val left = inset + r
+    val right = w - inset - r
+    val top = inset
+    val bottom = h - inset
+    return androidx.compose.ui.graphics.Path().apply {
+        moveTo(w / 2, top)
+        lineTo(right, top)
+        arcTo(androidx.compose.ui.geometry.Rect(right - r, top, right + r, bottom), -90f, 180f, false)
+        lineTo(left, bottom)
+        arcTo(androidx.compose.ui.geometry.Rect(left - r, top, left + r, bottom), 90f, 180f, false)
+        lineTo(w / 2, top)
     }
 }
 
