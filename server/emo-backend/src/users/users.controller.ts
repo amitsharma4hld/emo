@@ -18,6 +18,7 @@ const profileSchema = z
 const regionSchema = z.object({ state: z.string().trim().min(1).max(100), city: z.string().trim().min(1).max(100) }).strict();
 
 const deviceSchema = z.object({ fcmToken: z.string().min(1).max(4096), appVersion: z.string().trim().min(1).max(40) }).strict();
+const forgetDeviceSchema = z.object({ fcmToken: z.string().min(1).max(4096) }).strict();
 
 @Controller('v1/me')
 @UseGuards(FirebaseAuthGuard)
@@ -45,6 +46,13 @@ export class UsersController {
   @HttpCode(204)
   async device(@CurrentUser() user: VerifiedIdentity, @Body(new ZodValidationPipe(deviceSchema)) body: z.infer<typeof deviceSchema>): Promise<void> {
     await this.users.registerDevice(user.uid, body);
+  }
+
+  /** Sign-out: this phone stops receiving pushes for the account. Allowed while suspended; unknown tokens are fine. */
+  @Delete('device')
+  @HttpCode(204)
+  async forgetDevice(@CurrentUser() user: VerifiedIdentity, @Body(new ZodValidationPipe(forgetDeviceSchema)) body: z.infer<typeof forgetDeviceSchema>): Promise<void> {
+    await this.users.forgetDevice(user.uid, body.fcmToken);
   }
 
   @Delete()

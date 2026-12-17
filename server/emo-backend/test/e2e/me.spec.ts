@@ -125,6 +125,22 @@ describe('/v1/me', () => {
     expect(rows).toEqual([{ user_id: 'u2', app_version: '1.1' }]);
   });
 
+  it('forgets a device on sign-out: only the caller\'s own row for that token, also for a banned user', async () => {
+    await signUp('u1');
+    await signUp('u2');
+    await call('PUT', '/v1/me/device', 'u1', { fcmToken: 'tok-a', appVersion: '1.0' });
+    await call('PUT', '/v1/me/device', 'u1', { fcmToken: 'tok-b', appVersion: '1.0' });
+    await call('PUT', '/v1/me/device', 'u2', { fcmToken: 'tok-c', appVersion: '1.0' });
+    // Someone else's token is left alone, and an unknown token is not an error (sign-out must not stall).
+    expect((await call('DELETE', '/v1/me/device', 'u1', { fcmToken: 'tok-c' })).statusCode).toBe(204);
+    expect((await call('DELETE', '/v1/me/device', 'u1', { fcmToken: 'never-registered' })).statusCode).toBe(204);
+    await pool.query("UPDATE emo.users SET banned_at = now(), ban_reason = 'abuse' WHERE id = 'u1'");
+    expect((await call('DELETE', '/v1/me/device', 'u1', { fcmToken: 'tok-a' })).statusCode).toBe(204);
+    const rows = (await pool.query('SELECT user_id, fcm_token FROM emo.devices ORDER BY fcm_token')).rows;
+    expect(rows).toEqual([{ user_id: 'u1', fcm_token: 'tok-b' }, { user_id: 'u2', fcm_token: 'tok-c' }]);
+    expect((await call('DELETE', '/v1/me/device', 'u1', { fcmToken: '' })).statusCode).toBe(400);
+  });
+
   it('deletes the account: 204, user and devices gone, warehouse anonymised, Firebase user deleted', async () => {
     await signUp('u1');
     await call('PUT', '/v1/me/device', 'u1', { fcmToken: 'tok-y', appVersion: '1.0' });

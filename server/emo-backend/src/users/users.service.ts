@@ -1,5 +1,5 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import type { VerifiedIdentity } from '../auth/firebase-verifier';
 import type { FirebaseAdmin } from '../auth/firebase-verifier';
 import type { UsageWarehouse } from '../bigquery/bigquery';
@@ -101,6 +101,11 @@ export class UsersService {
         target: devices.fcmToken,
         set: { userId: uid, appVersion: device.appVersion, lastSeenAt: sql`now()` },
       });
+  }
+
+  /** Removes the caller's own row for this token; another account's row with the same token is never touched. */
+  async forgetDevice(uid: string, fcmToken: string): Promise<void> {
+    await this.db.delete(devices).where(and(eq(devices.userId, uid), eq(devices.fcmToken, fcmToken)));
   }
 
   /**
