@@ -62,4 +62,17 @@ class PersonaPromptTest {
         assertEquals(PersonaPrompt.static(), PersonaPrompt.static(webSearch = true))
         assertFalse("can't look that up" in PersonaPrompt.static())
     }
+
+    @Test
+    fun only_hindi_hinglish_or_english_other_languages_are_mishearings() {
+        val s = PersonaPrompt.static()
+        assertTrue("Only ever speak Hindi, Hinglish or English" in s)
+        assertTrue("never reply in it" in s)
+    }
+
+    @Test
+    fun hindi_setting_falls_back_to_hinglish() {
+        assertTrue("If you can't tell, or it sounds like any other language, reply in Hinglish" in PersonaPrompt.session(a))
+        assertTrue("reply in English (India)" in PersonaPrompt.session(b))
+    }
 }
