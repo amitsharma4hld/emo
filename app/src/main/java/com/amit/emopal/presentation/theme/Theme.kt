@@ -10,7 +10,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -43,16 +42,25 @@ private val ColorScheme = darkColorScheme(
     error = ErrorSoft
 )
 
-// Variable fonts bundled in res/font: no network on the day. Each weight is one instance of the
-// font's wght axis (API 26+; older phones get the default instance).
-@OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
-private fun variable(res: Int, vararg weights: FontWeight) = FontFamily(
-    weights.map { w -> Font(res, w, variationSettings = FontVariation.Settings(FontVariation.weight(w.weight))) }
-)
+// Static instances of the Stitch fonts, bundled in res/font (no network on the day), one file per
+// weight. Cut from the Google Fonts variable files with fontTools' instancer: variation settings
+// on a variable resource font weren't applied on the phone, so every weight rendered as 400.
+private fun instance(res: Int, weight: FontWeight) = Font(res, weight)
 
-private val Display = variable(R.font.wix_madefor_display, FontWeight.SemiBold, FontWeight.Bold)
-private val Body = variable(R.font.instrument_sans, FontWeight.Normal, FontWeight.Medium, FontWeight.SemiBold, FontWeight.Bold)
-val Mono = variable(R.font.source_code_pro, FontWeight.Medium, FontWeight.SemiBold)
+private val Display = FontFamily(
+    instance(R.font.wix_madefor_display_semibold, FontWeight.SemiBold),
+    instance(R.font.wix_madefor_display_bold, FontWeight.Bold)
+)
+private val Body = FontFamily(
+    instance(R.font.instrument_sans_regular, FontWeight.Normal),
+    instance(R.font.instrument_sans_medium, FontWeight.Medium),
+    instance(R.font.instrument_sans_semibold, FontWeight.SemiBold),
+    instance(R.font.instrument_sans_bold, FontWeight.Bold)
+)
+val Mono = FontFamily(
+    instance(R.font.source_code_pro_medium, FontWeight.Medium),
+    instance(R.font.source_code_pro_semibold, FontWeight.SemiBold)
+)
 
 /** The Stitch type scale on Material 3's roles. */
 private val EmoTypography = Typography(
