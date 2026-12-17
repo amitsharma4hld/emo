@@ -17,6 +17,20 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Face
+import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.StopCircle
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
+import com.amit.emopal.presentation.components.EmoPill
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.TextButton
@@ -143,6 +157,7 @@ fun HomeRoute(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HomeScreen(
     state: HomeUiState,
@@ -190,15 +205,42 @@ fun HomeScreen(
                 // A settings screen is one more thing to look at and tap — no business being
                 // visible once the car is actually moving, same reasoning as the transcript below.
                 if (!moving) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        Text(
-                            text = "⚙",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier
-                                .clickable(onClick = onOpenSettings)
-                                .padding(4.dp)
-                        )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        // Proof-of-life for cabin-member recognition — shown whenever anyone's
+                        // identified, solo or not, since "it's Amit" is worth knowing even alone.
+                        // Gated on !moving only, not DrivingState.Parked: DrivingState.Unknown (no
+                        // fix yet, e.g. indoors) is common and shouldn't hide a result EMO already
+                        // has. Managing who's enrolled lives in Settings, not here.
+                        FlowRow(
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            for (name in state.identifiedOccupants) EmoPill(name, icon = Icons.Outlined.Face)
+                            if (state.identifiedOccupants.isEmpty() && state.driving == DrivingState.Parked && state.occupants > 1) {
+                                EmoPill("${state.occupants} of you in here", icon = Icons.Outlined.Groups)
+                            }
+                        }
+                        Surface(
+                            onClick = onOpenSettings,
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Outlined.Settings,
+                                    contentDescription = "Open settings",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -248,31 +290,37 @@ fun HomeScreen(
                         )
                     }
 
-                    if (state.identifiedOccupants.isNotEmpty()) {
-                        // Proof-of-life for cabin-member recognition — shown whenever anyone's
-                        // identified, solo or not, since "it's Amit" is worth knowing even alone.
-                        // Gated on the outer !moving only, not DrivingState.Parked specifically —
-                        // unlike the plain headcount below, this doesn't need a confirmed-parked
-                        // GPS fix; DrivingState.Unknown (no fix yet, e.g. indoors) is common and
-                        // shouldn't hide a result EMO already has. No tap action here on purpose:
-                        // managing who's enrolled lives in Settings, not on the home screen.
-                        Spacer(Modifier.height(4.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            for (name in state.identifiedOccupants) {
-                                AssistChip(onClick = {}, enabled = false, label = { Text(name) })
-                            }
-                        }
-                    } else if (state.driving == DrivingState.Parked && state.occupants > 1) {
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "${state.occupants} of you in here",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
                 }
 
                 Spacer(Modifier.weight(1f))
+
+                if (!moving) {
+                    // Same action as tapping the face: starts a conversation, or ends the open one.
+                    val talking = state.conversationStatus != null
+                    Button(
+                        onClick = { onIntent(HomeIntent.Pet) },
+                        modifier = Modifier.fillMaxWidth().height(56.dp),
+                        shape = MaterialTheme.shapes.large,
+                        colors = if (talking) {
+                            ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                contentColor = MaterialTheme.colorScheme.onSurface
+                            )
+                        } else ButtonDefaults.buttonColors()
+                    ) {
+                        Icon(
+                            if (talking) Icons.Outlined.StopCircle else Icons.Outlined.Mic,
+                            contentDescription = null,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            if (talking) "End conversation" else "Say \"Hey EMO\" or tap to talk",
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                    Spacer(Modifier.height(16.dp))
+                }
             }
         }
 
