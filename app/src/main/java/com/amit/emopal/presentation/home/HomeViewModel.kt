@@ -218,7 +218,8 @@ class HomeViewModel @Inject constructor(
                 systemSettingsRequest = extra.systemSettingsRequest,
                 game = game,
                 photoCountdown = extra.photoCountdown,
-                screenCard = extra.screenCard
+                screenCard = extra.screenCard,
+                wakeWordMuted = extra.wakeWordMuted
             )
         }.stateIn(
             scope = viewModelScope,
@@ -347,6 +348,8 @@ class HomeViewModel @Inject constructor(
             HomeIntent.SystemSettingsRequestShown ->
                 transient.value = transient.value.copy(systemSettingsRequest = null)
             HomeIntent.CloseScreenCard -> closeScreenCard()
+            HomeIntent.ToggleWakeWordMute ->
+                transient.value = transient.value.copy(wakeWordMuted = !transient.value.wakeWordMuted)
             is HomeIntent.NavigateTo -> viewModelScope.launch {
                 val result = executeCommand(
                     command = PetCommand.NavigateTo(intent.destination),
@@ -413,9 +416,9 @@ class HomeViewModel @Inject constructor(
             wakeWord.detections().collect {
                 Log.d(TAG, "wake word detected (session open=${session != null}, on screen=${isOnScreen()})")
                 // A conversation opened off screen can't hear anything — see watchAppVisibility.
-                if (!isOnScreen()) return@collect
+                if (!shouldAnswerWakeWord(transient.value.wakeWordMuted, isOnScreen(), session != null)) return@collect
                 val woke = emoBrain.onInteraction()
-                if (session == null) startTalking(opener = if (woke) WAKE_UP_OPENER else null)
+                startTalking(opener = if (woke) WAKE_UP_OPENER else null)
             }
         }
     }
@@ -1198,7 +1201,8 @@ class HomeViewModel @Inject constructor(
         val conversationStatus: ConversationStatus? = null,
         val systemSettingsRequest: SystemSettingsRequest? = null,
         val photoCountdown: Int? = null,
-        val screenCard: ScreenCard? = null
+        val screenCard: ScreenCard? = null,
+        val wakeWordMuted: Boolean = false
     )
 
     private companion object {

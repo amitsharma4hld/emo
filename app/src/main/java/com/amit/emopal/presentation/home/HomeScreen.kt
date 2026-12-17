@@ -23,11 +23,10 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Face
 import androidx.compose.material.icons.outlined.Groups
-import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.MicOff
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.StopCircle
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import com.amit.emopal.presentation.components.EmoPill
@@ -295,30 +294,12 @@ fun HomeScreen(
                 Spacer(Modifier.weight(1f))
 
                 if (!moving) {
-                    // Same action as tapping the face: starts a conversation, or ends the open one.
-                    val talking = state.conversationStatus != null
-                    Button(
-                        onClick = { onIntent(HomeIntent.Pet) },
-                        modifier = Modifier.fillMaxWidth().height(56.dp),
-                        shape = MaterialTheme.shapes.large,
-                        colors = if (talking) {
-                            ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                contentColor = MaterialTheme.colorScheme.onSurface
-                            )
-                        } else ButtonDefaults.buttonColors()
-                    ) {
-                        Icon(
-                            if (talking) Icons.Outlined.StopCircle else Icons.Outlined.Mic,
-                            contentDescription = null,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            if (talking) "End conversation" else "Say \"Hey EMO\" or tap to talk",
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                    }
+                    VoiceDock(
+                        talking = state.conversationStatus != null,
+                        muted = state.wakeWordMuted,
+                        onTalk = { onIntent(HomeIntent.Pet) },
+                        onToggleMute = { onIntent(HomeIntent.ToggleWakeWordMute) }
+                    )
                     Spacer(Modifier.height(16.dp))
                 }
             }
@@ -431,5 +412,95 @@ private fun CappedBanner(onOpenPlans: () -> Unit) {
             modifier = Modifier.weight(1f)
         )
         TextButton(onClick = onOpenPlans) { Text("See plans") }
+    }
+}
+
+/**
+ * The Stitch voice dock: one pill with a waveform and "Tap to speak" (same action as tapping the
+ * face: starts a conversation, or ends the open one), and a Mute chip that makes EMO ignore
+ * "Hey EMO" until it's tapped again.
+ */
+@Composable
+private fun VoiceDock(talking: Boolean, muted: Boolean, onTalk: () -> Unit, onToggleMute: () -> Unit) {
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .clip(CircleShape)
+                    .clickable(onClickLabel = if (talking) "End conversation" else "Talk to EMO", onClick = onTalk)
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Waveform(active = talking)
+                Text(
+                    if (talking) "Tap to end" else "Tap to speak",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1
+                )
+            }
+            Surface(
+                onClick = onToggleMute,
+                shape = CircleShape,
+                color = if (muted) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = if (muted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                border = BorderStroke(
+                    1.dp,
+                    if (muted) MaterialTheme.colorScheme.primary.copy(alpha = 0.4f) else MaterialTheme.colorScheme.outlineVariant
+                ),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .semantics { stateDescription = if (muted) "Wake word muted" else "Wake word on" }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(Icons.Outlined.MicOff, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Text(if (muted) "Muted" else "Mute", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+/** Five mint bars, as in Stitch; they pulse while a conversation is open. */
+@Composable
+private fun Waveform(active: Boolean) {
+    val heights = listOf(12, 20, 16, 24, 12)
+    val pulse by rememberInfiniteTransition(label = "wave").animateFloat(
+        initialValue = 0.55f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(420, easing = LinearEasing), RepeatMode.Reverse),
+        label = "waveScale"
+    )
+    Row(
+        modifier = Modifier.height(24.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        heights.forEachIndexed { i, h ->
+            val scale = if (active) (if (i % 2 == 0) pulse else 1.55f - pulse) else 1f
+            Box(
+                Modifier
+                    .width(4.dp)
+                    .height((h * scale).coerceIn(6f, 24f).dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary)
+            )
+        }
     }
 }

@@ -39,7 +39,9 @@ data class HomeUiState(
     val photoCountdown: Int? = null,
     /** What EMO has up on screen above its face, until [HomeIntent.CloseScreenCard], a
      *  `closeScreen` tool call, or the car starting to move takes it down. See [ScreenCard]. */
-    val screenCard: ScreenCard? = null
+    val screenCard: ScreenCard? = null,
+    /** "Mute" on the voice dock: "Hey EMO" is ignored until unmuted. Tap to talk still works. */
+    val wakeWordMuted: Boolean = false
 )
 
 enum class ConversationStatus { LISTENING, SPEAKING }
@@ -55,6 +57,12 @@ sealed interface HomeIntent {
     data object ReactionShown : HomeIntent
     data object SystemSettingsRequestShown : HomeIntent
     data object CloseScreenCard : HomeIntent
+    data object ToggleWakeWordMute : HomeIntent
     /** The Navigate button on a route card — same path as saying "take me there". */
     data class NavigateTo(val destination: String) : HomeIntent
 }
+
+/** Whether a "Hey EMO" detection opens a conversation. Muting only ignores detections: the
+ *  spotter keeps its usual start/stop around Live sessions, so the mic hand-off is unchanged. */
+fun shouldAnswerWakeWord(muted: Boolean, onScreen: Boolean, sessionOpen: Boolean): Boolean =
+    !muted && onScreen && !sessionOpen
