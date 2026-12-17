@@ -22,6 +22,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
@@ -52,6 +54,9 @@ fun SignInScreen(
     debugBypass: (() -> Unit)?,
 ) {
     val uri = LocalUriHandler.current
+    // No Surface sits behind this screen, so text without its own colour would fall back to black
+    // on the dark background ("EMO" and the headline were unreadable). Give it the theme's colour.
+    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -125,6 +130,7 @@ fun SignInScreen(
                 TextButton(onClick = { uri.openUri(BuildConfig.TERMS_URL) }) { Text("Terms") }
             }
         }
+    }
     }
 }
 
