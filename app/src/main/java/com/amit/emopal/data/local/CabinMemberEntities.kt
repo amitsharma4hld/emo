@@ -101,6 +101,18 @@ interface CabinMemberDao {
     @Query("SELECT * FROM cabin_member_embedding")
     suspend fun allEmbeddings(): List<CabinMemberEmbeddingEntity>
 
+    @Query("SELECT id FROM cabin_member_embedding WHERE memberId = :memberId ORDER BY createdAt ASC, id ASC")
+    suspend fun embeddingIds(memberId: String): List<String>
+
+    @Query("UPDATE cabin_member_embedding SET vector = :vector WHERE id = :id AND memberId = :memberId")
+    suspend fun updateEmbeddingVector(memberId: String, id: String, vector: ByteArray): Int
+
+    @Query("DELETE FROM cabin_member_embedding WHERE id = :id AND memberId = :memberId")
+    suspend fun deleteEmbedding(memberId: String, id: String)
+
+    @Query("UPDATE cabin_member SET thumbnailPath = NULL, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun clearThumbnail(id: String, updatedAt: Long)
+
     @Query("SELECT thumbnailPath FROM cabin_member WHERE id = :id")
     suspend fun thumbnailPath(id: String): String?
 

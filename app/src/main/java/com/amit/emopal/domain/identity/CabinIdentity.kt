@@ -49,3 +49,8 @@ data class CabinIdentitySnapshot(
 ) {
     companion object { fun empty(now: Long) = CabinIdentitySnapshot(now) }
 }
+
+/** One saved photo of a cabin member: the face data EMO matches against, plus its picture if one
+ *  was kept. Photos saved before pictures were kept have [photoPath] null. [photoVersion] changes
+ *  when the picture is replaced, so a screen showing it knows to reload it. */
+data class MemberSample(val id: String, val photoPath: String?, val photoVersion: Long = 0)

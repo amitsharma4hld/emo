@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.amit.emopal.domain.billing.FeatureGate
 import com.amit.emopal.domain.billing.PlanLimitsSource
 import com.amit.emopal.domain.identity.CabinMember
+import com.amit.emopal.domain.identity.MemberSample
 import com.amit.emopal.domain.ports.CabinMemberRepository
 import com.amit.emopal.domain.ports.Entitlements
 import com.amit.emopal.domain.ports.FaceEmbedder
@@ -24,26 +25,21 @@ data class EnrollUiState(
     val name: String = "",
     val relationship: String = "",
     val memberId: String? = null,
-    /** Cropped-face thumbnail paths, one per accepted sample so far — the running "X of Y good
-     *  photos" tally the plan calls for. */
-    val acceptedSamples: List<String> = emptyList(),
-    /** Photos an existing member already has stored. Only a count and one thumbnail are kept per
-     *  member (CabinMemberRepositoryImpl), so earlier crops can't be listed one by one. */
-    val savedSamples: Int = 0,
-    /** Pictures of the saved samples, oldest first: one per sample saved since crops are kept,
-     *  else the member's thumbnail. */
-    val savedPhotos: List<String> = emptyList(),
+    /** Every saved photo of this member, oldest first: the grid shows one tile per entry and the
+     *  count is its size, so the two can't disagree. Reloaded from storage after every change. */
+    val samples: List<MemberSample> = emptyList(),
+    /** Photos added during this visit, for the "(N new)" note. */
+    val newThisVisit: Int = 0,
     val rejectionMessage: String? = null,
     val isProcessing: Boolean = false,
     /** The plan's cabin-member cap, set only when a new member can't be added because it's reached. */
     val planCap: Int? = null
 ) {
-    val totalSamples: Int get() = savedSamples + acceptedSamples.size
+    val totalSamples: Int get() = samples.size
     val canFinish: Boolean get() = totalSamples >= MIN_SAMPLES
     val remaining: Int get() = (MIN_SAMPLES - totalSamples).coerceAtLeast(0)
-    val shownPhotos: List<String> get() = savedPhotos + acceptedSamples
-    /** Saved samples with no picture: saved before every sample's crop was kept. */
-    val previewsMissing: Int get() = (savedSamples - savedPhotos.size).coerceAtLeast(0)
+    /** Saved before pictures were kept: shown as "No picture" tiles. */
+    val withoutPicture: Int get() = samples.count { it.photoPath == null }
 
     companion object { const val MIN_SAMPLES = 3 }
 }
@@ -74,14 +70,9 @@ class EnrollMemberViewModel @Inject constructor(
                 step = EnrollStep.CAPTURE,
                 name = existingMember.name,
                 relationship = existingMember.relationship.orEmpty(),
-                memberId = existingMember.id,
-                savedSamples = existingMember.sampleCount
+                memberId = existingMember.id
             )
-            viewModelScope.launch {
-                val photos = repository.samplePhotos(existingMember.id)
-                    .ifEmpty { listOfNotNull(existingMember.thumbnailPath) }
-                _state.update { it.copy(savedPhotos = photos.take(existingMember.sampleCount)) }
-            }
+            viewModelScope.launch { reloadSamples() }
         } else {
             viewModelScope.launch { refreshPlanCap() }
         }
@@ -114,19 +105,56 @@ class EnrollMemberViewModel @Inject constructor(
         }
     }
 
+    private suspend fun reloadSamples() {
+        val memberId = _state.value.memberId ?: return
+        val samples = repository.samples(memberId)
+        _state.update { it.copy(samples = samples) }
+    }
+
     fun submitPhoto(imageUri: String) {
         val memberId = _state.value.memberId ?: return
         _state.update { it.copy(isProcessing = true, rejectionMessage = null) }
         viewModelScope.launch {
-            when (val outcome = repository.addSample(memberId, imageUri)) {
-                is FaceEmbedder.Outcome.Success -> _state.update {
-                    it.copy(isProcessing = false, acceptedSamples = it.acceptedSamples + outcome.croppedImagePath)
+            when (repository.addSample(memberId, imageUri)) {
+                is FaceEmbedder.Outcome.Success -> {
+                    reloadSamples()
+                    _state.update { it.copy(isProcessing = false, newThisVisit = it.newThisVisit + 1) }
                 }
                 FaceEmbedder.Outcome.NoFaceDetected -> _state.update {
                     it.copy(isProcessing = false, rejectionMessage = "No clear face found in that photo — try again.")
                 }
                 FaceEmbedder.Outcome.MultipleFacesDetected -> _state.update {
                     it.copy(isProcessing = false, rejectionMessage = "More than one face in that photo — try a solo shot.")
+                }
+            }
+        }
+    }
+
+    /** Forgets one saved photo: EMO stops using it to recognise this person. */
+    fun deletePhoto(sampleId: String) {
+        val memberId = _state.value.memberId ?: return
+        _state.update { st -> st.copy(samples = st.samples.filterNot { it.id == sampleId }) }
+        viewModelScope.launch {
+            repository.deleteSample(memberId, sampleId)
+            reloadSamples()
+        }
+    }
+
+    /** Retakes one saved photo in its place. If the new one is rejected, the old one stays. */
+    fun replacePhoto(sampleId: String, imageUri: String) {
+        val memberId = _state.value.memberId ?: return
+        _state.update { it.copy(isProcessing = true, rejectionMessage = null) }
+        viewModelScope.launch {
+            when (repository.replaceSample(memberId, sampleId, imageUri)) {
+                is FaceEmbedder.Outcome.Success -> {
+                    reloadSamples()
+                    _state.update { it.copy(isProcessing = false) }
+                }
+                FaceEmbedder.Outcome.NoFaceDetected -> _state.update {
+                    it.copy(isProcessing = false, rejectionMessage = "No clear face found in that photo — kept the old one.")
+                }
+                FaceEmbedder.Outcome.MultipleFacesDetected -> _state.update {
+                    it.copy(isProcessing = false, rejectionMessage = "More than one face in that photo — kept the old one.")
                 }
             }
         }

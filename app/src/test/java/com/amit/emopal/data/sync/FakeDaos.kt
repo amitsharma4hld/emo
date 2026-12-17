@@ -116,6 +116,18 @@ class FakeCabinMemberDao : CabinMemberDao {
     override suspend fun allEmbeddings() = embeddings.toList()
     override suspend fun thumbnailPath(id: String) = members[id]?.thumbnailPath
     override suspend fun deleteEmbeddingsFor(memberId: String) { embeddings.removeAll { it.memberId == memberId } }
+    override suspend fun embeddingIds(memberId: String) =
+        embeddings.filter { it.memberId == memberId }.sortedWith(compareBy({ it.createdAt }, { it.id })).map { it.id }
+    override suspend fun updateEmbeddingVector(memberId: String, id: String, vector: ByteArray): Int {
+        val i = embeddings.indexOfFirst { it.memberId == memberId && it.id == id }
+        if (i < 0) return 0
+        embeddings[i] = embeddings[i].copy(vector = vector)
+        return 1
+    }
+    override suspend fun deleteEmbedding(memberId: String, id: String) { embeddings.removeAll { it.memberId == memberId && it.id == id } }
+    override suspend fun clearThumbnail(id: String, updatedAt: Long) {
+        members[id]?.let { members[id] = it.copy(thumbnailPath = null) }
+    }
     override suspend fun deleteMember(id: String) { members.remove(id) }
     override suspend fun allMembers() = members.values.toList()
 }

@@ -1,5 +1,6 @@
 package com.amit.emopal.presentation.cabinmembers
 
+import com.amit.emopal.domain.identity.MemberSample
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -7,20 +8,23 @@ import org.junit.Test
 
 class EnrollUiStateTest {
 
+    private fun samples(withPicture: Int, without: Int) =
+        List(without) { MemberSample("old$it", null) } + List(withPicture) { MemberSample("new$it", "/p/new$it.jpg") }
+
     @Test
-    fun `an existing member's saved photos count toward the tally`() {
-        val state = EnrollUiState(step = EnrollStep.CAPTURE, savedSamples = 17)
-        assertEquals(17, state.totalSamples)
+    fun `the count is the number of tiles, pictures or not`() {
+        val state = EnrollUiState(step = EnrollStep.CAPTURE, samples = samples(withPicture = 3, without = 12))
+        assertEquals(15, state.totalSamples)
+        assertEquals(15, state.samples.size)
+        assertEquals(12, state.withoutPicture)
         assertTrue(state.canFinish)
-        assertEquals(0, state.remaining)
     }
 
     @Test
-    fun `saved and new photos add up`() {
-        val state = EnrollUiState(savedSamples = 1, acceptedSamples = listOf("a.jpg"))
-        assertEquals(2, state.totalSamples)
-        assertFalse(state.canFinish)
-        assertEquals(1, state.remaining)
+    fun `a member whose photos all predate pictures still shows a tile per photo`() {
+        val state = EnrollUiState(samples = samples(withPicture = 0, without = 12))
+        assertEquals(12, state.samples.size)
+        assertEquals(12, state.totalSamples)
     }
 
     @Test
@@ -30,22 +34,11 @@ class EnrollUiStateTest {
         assertFalse(state.canFinish)
         assertEquals(3, state.remaining)
     }
-}
-
-class EnrollUiStatePhotosTest {
 
     @Test
-    fun `every saved photo with a picture is shown, then the new ones`() {
-        val state = EnrollUiState(savedSamples = 2, savedPhotos = listOf("a.jpg", "b.jpg"), acceptedSamples = listOf("c.jpg"))
-        assertEquals(listOf("a.jpg", "b.jpg", "c.jpg"), state.shownPhotos)
-        assertEquals(0, state.previewsMissing)
-    }
-
-    @Test
-    fun `older photos saved without a picture are counted, not hidden`() {
-        val state = EnrollUiState(savedSamples = 17, savedPhotos = listOf("thumb.jpg"))
-        assertEquals(17, state.totalSamples)
-        assertEquals(1, state.shownPhotos.size)
-        assertEquals(16, state.previewsMissing)
+    fun `fewer than three photos asks for the rest`() {
+        val state = EnrollUiState(samples = samples(withPicture = 1, without = 1))
+        assertFalse(state.canFinish)
+        assertEquals(1, state.remaining)
     }
 }

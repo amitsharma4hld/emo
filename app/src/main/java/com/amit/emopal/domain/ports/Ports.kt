@@ -3,6 +3,7 @@ package com.amit.emopal.domain.ports
 import com.amit.emopal.domain.command.PetCommand
 import com.amit.emopal.domain.identity.CabinIdentitySnapshot
 import com.amit.emopal.domain.identity.CabinMember
+import com.amit.emopal.domain.identity.MemberSample
 import com.amit.emopal.domain.identity.FaceEmbedding
 import com.amit.emopal.domain.model.ContactMatch
 import com.amit.emopal.domain.model.DrivePersona
@@ -342,12 +343,19 @@ interface CabinMemberRepository {
 
     /** Delegates to [FaceEmbedder]; only persists on [FaceEmbedder.Outcome.Success]. The very
      *  first accepted sample for a member also becomes their [CabinMember.thumbnailPath]. Every
-     *  accepted sample's face crop is kept too, so [samplePhotos] can show them all. */
+     *  accepted sample's face crop is kept too, so [samples] can show it. */
     suspend fun addSample(memberId: String, imageUri: String): FaceEmbedder.Outcome
 
-    /** File paths of the face crops kept for this member's samples, oldest first. Samples saved
-     *  before crops were kept have none, so this can be shorter than [CabinMember.sampleCount]. */
-    suspend fun samplePhotos(memberId: String): List<String>
+    /** Every saved photo of this member, oldest first: exactly [CabinMember.sampleCount] of them,
+     *  each with its picture when one was kept. */
+    suspend fun samples(memberId: String): List<MemberSample>
+
+    /** Forgets one saved photo: EMO stops matching against it, and its picture is deleted. */
+    suspend fun deleteSample(memberId: String, sampleId: String)
+
+    /** Retakes one saved photo in place: same position, new face data and picture. If the new
+     *  photo is rejected, the old one stays as it was. */
+    suspend fun replaceSample(memberId: String, sampleId: String, imageUri: String): FaceEmbedder.Outcome
 
     /** Removes the member row, every embedding sample row, and the thumbnail file. Immediate and
      *  irreversible — this is the "forget this person" action, there's no undo. */

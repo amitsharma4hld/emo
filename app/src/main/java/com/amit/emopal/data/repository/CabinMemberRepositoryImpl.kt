@@ -12,6 +12,7 @@ import com.amit.emopal.data.local.toFloatArray
 import com.amit.emopal.data.sync.SyncTrigger
 import com.amit.emopal.domain.identity.CabinMember
 import com.amit.emopal.domain.identity.FaceEmbedding
+import com.amit.emopal.domain.identity.MemberSample
 import com.amit.emopal.domain.ports.CabinMemberRepository
 import com.amit.emopal.domain.ports.FaceEmbedder
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -79,16 +80,55 @@ class CabinMemberRepositoryImpl @Inject constructor(
                     createdAt = clock.now()
                 )
             )
-            // Every sample keeps a copy of its face crop (a few KB) in the member's own folder, so
-            // the Add photos screen can show all of them on a later visit, not just the first.
-            // The cache-dir original stays for the rest of this session's tally. Only the first
-            // sample also becomes the member's thumbnail.
+            // Every sample keeps a copy of its face crop (a few KB) in the member's own folder,
+            // named after the sample, so Add photos can show, delete and retake each one later.
+            // Only the first sample also becomes the member's thumbnail.
             runCatching { keepSamplePhoto(memberId, sampleId, outcome.croppedImagePath) }
             if (dao.thumbnailPath(memberId) == null) {
                 val promoted = promoteToThumbnail(memberId, outcome.croppedImagePath)
                 dao.setThumbnail(memberId, promoted, clock.now())
             }
             syncTrigger.poke() // faceRegistered may have turned true
+        }
+        return outcome
+    }
+
+    override suspend fun samples(memberId: String): List<MemberSample> = withContext(dispatchers.io) {
+        dao.embeddingIds(memberId).map { id ->
+            val photo = samplePhoto(memberId, id)
+            if (photo.exists()) MemberSample(id, photo.absolutePath, photo.lastModified()) else MemberSample(id, null)
+        }
+    }
+
+    override suspend fun deleteSample(memberId: String, sampleId: String) = withContext(dispatchers.io) {
+        val photo = samplePhoto(memberId, sampleId)
+        val wasThumbnail = isThumbnail(memberId, photo)
+        dao.deleteEmbedding(memberId, sampleId)
+        photo.delete()
+        val now = clock.now()
+        if (dao.embeddingCount(memberId) == 0) {
+            dao.thumbnailPath(memberId)?.let { File(it).delete() }
+            dao.clearThumbnail(memberId, now)
+        } else if (wasThumbnail) {
+            // The face on the member list was this photo: show the oldest remaining picture instead.
+            dao.embeddingIds(memberId).map { samplePhoto(memberId, it) }.firstOrNull { it.exists() }?.let { next ->
+                dao.setThumbnail(memberId, promoteToThumbnail(memberId, next.absolutePath), now)
+            }
+        }
+        syncTrigger.poke() // faceRegistered may have turned false
+    }
+
+    override suspend fun replaceSample(memberId: String, sampleId: String, imageUri: String): FaceEmbedder.Outcome {
+        val outcome = faceEmbedder.embed(imageUri)
+        if (outcome is FaceEmbedder.Outcome.Success) withContext(dispatchers.io) {
+            val photo = samplePhoto(memberId, sampleId)
+            val wasThumbnail = isThumbnail(memberId, photo)
+            if (dao.updateEmbeddingVector(memberId, sampleId, outcome.embedding.vector.toByteArray()) == 0) return@withContext
+            runCatching { keepSamplePhoto(memberId, sampleId, outcome.croppedImagePath) }
+            if (wasThumbnail || dao.thumbnailPath(memberId) == null) {
+                dao.setThumbnail(memberId, promoteToThumbnail(memberId, outcome.croppedImagePath), clock.now())
+            }
+            syncTrigger.poke()
         }
         return outcome
     }
@@ -100,11 +140,13 @@ class CabinMemberRepositoryImpl @Inject constructor(
         syncTrigger.poke()
     }
 
-    override suspend fun samplePhotos(memberId: String): List<String> = withContext(dispatchers.io) {
-        samplesDir(memberId).listFiles { f -> f.isFile && f.name.endsWith(".jpg") }
-            ?.sortedBy { it.lastModified() }
-            ?.map { it.absolutePath }
-            .orEmpty()
+    private fun samplePhoto(memberId: String, sampleId: String) = File(samplesDir(memberId), "$sampleId.jpg")
+
+    /** The member's thumbnail is a copy, not a link, so compare the bytes. */
+    private suspend fun isThumbnail(memberId: String, photo: File): Boolean {
+        val thumb = dao.thumbnailPath(memberId)?.let(::File) ?: return false
+        return thumb.exists() && photo.exists() && thumb.length() == photo.length() &&
+            thumb.readBytes().contentEquals(photo.readBytes())
     }
 
     override suspend fun embeddingsSnapshot(): List<Pair<String, FaceEmbedding>> = withContext(dispatchers.io) {
@@ -134,8 +176,8 @@ class CabinMemberRepositoryImpl @Inject constructor(
     private fun samplesDir(memberId: String) = File(thumbnailsDir, memberId)
 
     private fun keepSamplePhoto(memberId: String, sampleId: String, cropPath: String) {
-        val dir = samplesDir(memberId).apply { mkdirs() }
-        File(cropPath).copyTo(File(dir, "$sampleId.jpg"), overwrite = true)
+        samplesDir(memberId).mkdirs()
+        File(cropPath).copyTo(samplePhoto(memberId, sampleId), overwrite = true)
     }
 
     private fun CabinMemberWithSampleCount.toDomain() =
